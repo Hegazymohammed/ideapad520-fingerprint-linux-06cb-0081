@@ -1,0 +1,135 @@
+diff --git a/validitysensor/blobs.py b/validitysensor/blobs.py
+index a9f16ab..d9cf1cf 100644
+--- a/validitysensor/blobs.py
++++ b/validitysensor/blobs.py
+@@ -11,6 +11,8 @@ def __load_blob(blob: str) -> bytes:
+     elif usb.usb_dev().idVendor == 0x06cb:
+         if usb.usb_dev().idProduct == 0x009a:
+             from . import blobs_9a as blobs
++        elif usb.usb_dev().idProduct == 0x0081:
++            from . import blobs_81 as blobs
+ 
+     globals()[blob] = getattr(blobs, blob)
+     return globals()[blob]
+diff --git a/validitysensor/init_data_dir.py b/validitysensor/init_data_dir.py
+index 2f38872..81204a2 100644
+--- a/validitysensor/init_data_dir.py
++++ b/validitysensor/init_data_dir.py
+@@ -1,8 +1,8 @@
+ import os
+ 
+-PYTHON_VALIDITY_DATA_DIR = '/var/run/python-validity/'
++PYTHON_VALIDITY_DATA_DIR = os.environ.get('PYTHON_VALIDITY_DATA_DIR', '/var/run/python-validity/')
+ 
+ def init_data_dir():
+     if not os.path.isdir(PYTHON_VALIDITY_DATA_DIR):
+-        os.mkdir(PYTHON_VALIDITY_DATA_DIR)
++        os.makedirs(PYTHON_VALIDITY_DATA_DIR)
+ 
+diff --git a/validitysensor/init_flash.py b/validitysensor/init_flash.py
+index 61c918b..92aba32 100644
+--- a/validitysensor/init_flash.py
++++ b/validitysensor/init_flash.py
+@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+ from .blobs import reset_blob
+ from .flash import write_flash, erase_flash, call_cleanups, PartitionInfo, get_flash_info, FlashInfo
+ from .hw_tables import FlashIcInfo
+-from .sensor import reboot, RomInfo
++from .sensor import reboot, RomInfo, write_hw_reg32, read_hw_reg32, identify_sensor
+ from .tls import tls, hs_key, crt_hardcoded
+ from .usb import usb
+ from .util import assert_status, unhex
+@@ -53,6 +53,18 @@ e44f7a80d6137794d330b5d026c328a73c907f3f653d411255b7c2f8b425d870a8a53c6630ca864b
+ ac2c08c00abf43faa5528a0a8e49b02c507b01b6f1c9abffc669d8c84d7e4a714da32aade7928eca9698b82bee6b72c642c9add80bbd7ccc4121b80220d52b8a
+ ''')
+ 
++flash_layout_hardcoded_0081 = [
++    #             id  type  access  offset       size
++    PartitionInfo(1, 4, 7, 0x00001000, 0x00001000),  # cert store
++    PartitionInfo(2, 1, 2, 0x00002000, 0x0003e000),  # xpfwext (unused on 0081)
++    PartitionInfo(5, 5, 3, 0x00040000, 0x00008000),  # ???
++    PartitionInfo(6, 6, 3, 0x00048000, 0x00008000),  # calibration data
++    PartitionInfo(4, 3, 5, 0x00050000, 0x000b0000),  # template database
++]
++
++# 06cb:0081 accepts the partition table without a signature (recorded from the Lenovo driver).
++partition_signature_0081 = b''
++
+ crypto_backend = default_backend()
+ 
+ 
+@@ -127,8 +139,19 @@ def init_flash():
+     else:
+         logging.info('Flash was not initialized yet. Formatting...')
+ 
++    if usb.usb_dev().idVendor == 0x06cb and usb.usb_dev().idProduct == 0x0081:
++        # Same order as the Lenovo driver: init blob, hw register poke and sensor id before the reset.
++        usb.send_init()
++        write_hw_reg32(0x8000205c, 7)
++        if read_hw_reg32(0x80002080) not in [2, 3]:
++            raise Exception('Unexpected register value')
++        logging.info('Sensor: %s' % identify_sensor().name)
++
+     assert_status(usb.cmd(reset_blob))
+ 
++    if usb.usb_dev().idVendor == 0x06cb and usb.usb_dev().idProduct == 0x0081:
++        info = get_flash_info()  # the driver re-reads flash info after the reset
++
+     skey = ec.generate_private_key(ec.SECP256R1(), crypto_backend)
+     snums = skey.private_numbers()
+     client_private = snums.private_value
+@@ -141,6 +164,9 @@ def init_flash():
+         if usb.usb_dev().idProduct == 0x0090:
+             layout = flash_layout_hardcoded_0090
+             signature = partition_signature_0090
++    elif usb.usb_dev().idVendor == 0x06cb and usb.usb_dev().idProduct == 0x0081:
++        layout = flash_layout_hardcoded_0081
++        signature = partition_signature_0081
+ 
+     partition_flash(info, layout, signature, client_public)
+ 
+diff --git a/validitysensor/upload_fwext.py b/validitysensor/upload_fwext.py
+index 540297f..4b40049 100644
+--- a/validitysensor/upload_fwext.py
++++ b/validitysensor/upload_fwext.py
+@@ -22,6 +22,11 @@ def default_fwext_name():
+ 
+ 
+ def upload_fwext(fw_path: typing.Optional[str] = None):
++    if usb.usb_dev().idVendor == 0x06cb and usb.usb_dev().idProduct == 0x0081:
++        # The 0081 Windows driver ships no .xpfwext and never uploads one.
++        logging.info('06cb:0081 uses no firmware extension, skipping upload')
++        return
++
+     fwi = get_fw_info(2)
+     if fwi is not None:
+         logging.info('Detected firmware version %d.%d (%s))' %
+diff --git a/validitysensor/usb.py b/validitysensor/usb.py
+index 464b092..2d5ed2c 100644
+--- a/validitysensor/usb.py
++++ b/validitysensor/usb.py
+@@ -18,6 +18,7 @@ class SupportedDevices(Enum):
+     DEV_97 = (0x138a, 0x0097)
+     DEV_9d = (0x138a, 0x009d)
+     DEV_9a = (0x06cb, 0x009a)
++    DEV_81 = (0x06cb, 0x0081)
+ 
+     @classmethod
+     def from_usbid(cls, vendorid, productid):
+@@ -63,7 +64,15 @@ class Usb:
+ 
+         self.dev = dev
+         self.dev.default_timeout = 15000
+-        dev.set_configuration()
++        if (dev.idVendor, dev.idProduct) == (0x06cb, 0x0081):
++            # set_configuration() on an already configured 0081 makes it drop/garble the
++            # reply to the next command, so only configure it when it is unconfigured.
++            try:
++                dev.get_active_configuration()
++            except ucore.USBError:
++                dev.set_configuration()
++        else:
++            dev.set_configuration()
+ 
+     def close(self):
+         if self.dev is not None:

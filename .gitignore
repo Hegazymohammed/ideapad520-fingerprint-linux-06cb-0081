@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+# never commit captures, recordings or logs: they contain fingerprint images and session keys
+logs/
+captures/
+pv-data/
+e2e/
+recording-*
+*.pgm
+*.raw
+*.log

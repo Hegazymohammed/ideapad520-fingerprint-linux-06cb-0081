@@ -1,0 +1,131 @@
+# Fingerprint login on Linux for the Synaptics 06cb:0081 sensor
+
+Fingerprint login, `sudo`, lock screen and unlock-after-suspend on Linux for the
+**Synaptics 06cb:0081** sensor (model *57K0 FM-3297-014*), found in laptops such as the
+**Lenovo IdeaPad 520-15IKB (81BF)**. libfprint / fprintd have no driver for it
+(`fprintd-enroll` says *NoSuchDevice*); this project adds one, built by reverse-engineering
+Lenovo's Windows driver.
+
+> **Status:** works on one Lenovo IdeaPad 520-15IKB with Debian 13 (trixie), GNOME/GDM,
+> fprintd 1.94.5, libfprint 1.94.9. Not tested on other laptops yet; reports are welcome.
+> Your password always keeps working as a fallback.
+
+Check that you have this sensor:
+
+```bash
+lsusb -d 06cb:0081
+```
+
+## Install
+
+```bash
+git clone https://github.com/Hegazymohammed/synaptics-06cb-0081-linux.git && cd synaptics-06cb-0081-linux
+sudo sh install.sh        # libraries, driver in /opt/fp0081, pairs the sensor, starts the bridge
+fprintd-enroll -f right-index-finger
+fprintd-verify            # should say verify-match
+sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, resume from suspend
+```
+
+Before running `settings.sh`, keep a root shell open (`sudo -i`) until you have checked that
+`sudo -k && sudo true` works. To remove everything: `sudo sh uninstall.sh`.
+
+`install.sh` **factory-resets the sensor** and pairs it with a key derived from this laptop's
+DMI serial. That erases any Windows pairing on the sensor; if you dual-boot, Windows will need to
+re-pair (Windows Hello re-enroll).
+
+## How it works
+
+```
+GNOME / sudo ──PAM── pam_fprintd ──D-Bus── fprintd + libfprint "virtual_device" driver
+                                                    ▲  "SCAN <id>" over a root-only socket
+                                                    │
+                                    fp0081-bridge (this project, runs as root)
+                                      │  1. waits until fprintd says finger-needed
+                                      │  2. captures an image from the sensor (encrypted USB)
+                                      │  3. matches it on the PC against enrolled templates
+                                      ▼
+                              Synaptics 06cb:0081 (USB)
+```
+
+1. **Talking to the sensor.** The 0081 belongs to the Validity/Synaptics family that
+   [python-validity](https://github.com/uunicorn/python-validity) supports (90/97/9a/9d), with
+   a TLS-like encrypted channel to the host. This repository carries a small fork of
+   python-validity (`python-validity-0081/`, changes in `docs/python-validity-0081.patch`)
+   that adds the 0081: its own signed blobs (init, reset, flash write-enable), its flash layout
+   (template partition 0xb0000, no partition signature), no firmware extension, and a USB quirk
+   (calling `set_configuration()` on an already configured 0081 makes it drop the next reply).
+2. **Pairing.** `pair_0081.py` formats the sensor's flash and creates the TLS pairing with
+   python-validity's own host key, like the Lenovo driver does on Windows.
+3. **Capturing.** The 0081 is an *image* sensor: `lib0081.py` loads the capture program
+   (`blobs_81/enroll_blob_6677.bin`), starts a capture (`blobs_81/capture_cmd_13729.bin`),
+   polls until a finger is present and reads 112 x 112 pixel frames (~315 dpi, ~9 x 9 mm).
+4. **Matching on the PC.** Unlike newer Synaptics sensors, the 0081 **does not match on the
+   chip**: the Windows driver computes and stores templates itself. libfprint's usual matcher
+   (NBIS/bozorth3 minutiae) fails on images this small (5-11 minutiae, even a self-match scores 0),
+   so `matcher0081.py` uses SIFT keypoints on cleaned images plus a RANSAC rotation/translation
+   check, best of 5 enrolled images; accept at >= 25 consistent points. On the author's data:
+   genuine finger mostly 50-160, other fingers 0-5.
+5. **fprintd integration.** fprintd runs libfprint's built-in `virtual_device` driver
+   (`FP_VIRTUAL_DEVICE=/run/fprintd-0081/sock`). The bridge sends `SCAN <id>` *only while fprintd
+   reports `finger-needed`*, so no stale scan can be queued. A verify passes only if `<id>` is the
+   id fprintd stored at enrollment, and the bridge only sends that id when the image matches that
+   template. Because stock fprintd and pam_fprintd are used, GNOME's lock screen, GDM login and
+   `sudo` work unchanged. (fprintd shows the device as "Virtual device for debugging"; that is
+   the libfprint driver's name.)
+
+### How the protocol was found
+
+Lenovo's driver (`huy103af07m6.exe`, Synaptics WBF driver 5.5.2731.1050) was run on Linux under
+the patched Wine and sandbox from
+[uunicorn/synaWudfBioUsb-sandbox](https://github.com/uunicorn/synaWudfBioUsb-sandbox), which log
+every USB transfer and the decrypted TLS traffic. Recording the driver's factory reset, pairing,
+enrollment and identification gave the 0081 blobs and the capture sequence; a replay test
+(`dev-tools/replay_pairing_test.py`) checks that the Linux pairing sends the same commands as the
+Windows driver. The recordings themselves are not published (they contain keys and fingerprints).
+
+## Files
+
+| Path | What |
+|---|---|
+| `install.sh`, `settings.sh`, `uninstall.sh` | install / login settings / removal |
+| `tools/fp0081_bridge.py` | the bridge service between the sensor and fprintd |
+| `tools/lib0081.py` | sensor session and image capture |
+| `tools/matcher0081.py`, `tools/enhance0081.py` | image clean-up and the matcher |
+| `tools/pair_0081.py`, `tools/factory_reset_0081.py` | pairing and reset |
+| `python-validity-0081/` | python-validity 0.15 with 0081 support (MIT, see its LICENSE) |
+| `blobs_81/` | capture program and capture command recorded from the Lenovo driver |
+| `dev-tools/` | capture, evaluation and replay tools used during development |
+
+## Security notes
+
+- The matcher is new and was tuned on one person's fingers (about 60 touches). It rejected every
+  other finger tested, but it has not been evaluated like a commercial matcher. Treat fingerprint
+  as a convenience; keep a good password.
+- The socket `/run/fprintd-0081/sock` is root-only (0700). Anyone who can write to it can claim a
+  scan, so do not loosen its permissions.
+- Templates (raw fingerprint images) are stored root-only in `/var/lib/fp0081/templates/`.
+- After a reboot, logging in with a finger cannot unlock the GNOME keyring (it is encrypted with
+  your password); GNOME will ask for the password once.
+
+## Known limitations
+
+- `blobs_81/capture_cmd_13729.bin` was recorded on one sensor. If capture fails on yours, the
+  capture command may contain per-sensor calibration; please open an issue with
+  `journalctl -u fp0081-bridge`.
+- One enrolled finger per user has been tested.
+- Touches are captured while fprintd waits for a finger; between requests the sensor is idle.
+
+## Author
+
+[Hegazymohammed](https://github.com/Hegazymohammed)
+
+## Credits and license
+
+- [python-validity](https://github.com/uunicorn/python-validity) by uunicorn (MIT) - protocol,
+  TLS and flash code this builds on.
+- [synaWudfBioUsb-sandbox](https://github.com/uunicorn/synaWudfBioUsb-sandbox) and its patched
+  Wine - used to run and record the Windows driver.
+- libfprint / fprintd - the virtual_device driver and PAM module.
+- The files in `blobs_81/` and `validitysensor/blobs_81.py` are Synaptics firmware commands
+  recorded from Lenovo's driver, included for interoperability as python-validity does for other
+  models.
