@@ -1,7 +1,16 @@
 //! Compiles cpp/matcher.cpp and links the three OpenCV libraries it uses.
-//! Needs: libopencv-features2d-dev libopencv-calib3d-dev
+//! Needs: libopencv-features2d-dev libopencv-calib3d-dev libusb-1.0-0-dev
 
 fn main() {
+    // Without this check, the USB part would quietly be built from an old copy of libusb.
+    println!("cargo::rerun-if-env-changed=PKG_CONFIG_PATH");
+    let found = std::process::Command::new("pkg-config")
+        .args(["--exists", "libusb-1.0"])
+        .status();
+    assert!(
+        found.is_ok_and(|s| s.success()),
+        "Please install: pkg-config libusb-1.0-0-dev"
+    );
     println!("cargo::rerun-if-changed=cpp/matcher.cpp");
     cc::Build::new()
         .cpp(true)

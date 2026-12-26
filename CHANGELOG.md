@@ -1,5 +1,14 @@
 # Changes
 
+## 1.6.0
+
+- **Uses Debian's own USB library** instead of an older copy inside the program, so that Debian's security updates
+  reach it. Building it yourself now needs `libusb-1.0-0-dev`.
+- **Empty answers of the sensor are refused** at once. They were harmless before, because they failed later.
+- **Removed unused Python code** (`save` and `load` in `tls.py`) that could have run code from a file.
+- **The test and install scripts** stop if other users can change the program that root is about to run, and
+  test with a copy that only root can change.
+
 ## 1.5.0
 
 - **The service starts on a fresh system** too. Before, it failed if `/var/lib/fp0081` or fprintd's folder was missing.

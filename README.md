@@ -18,7 +18,7 @@ lsusb -d 06cb:0081
 
 ## Install
 
-### Recommended, for Debian 13: the ready packages (version 1.5.0)
+### Recommended, for Debian 13: the ready packages (version 1.6.0)
 
 For 64-bit Intel and AMD computers. No Rust and no building needed:
 
@@ -60,7 +60,7 @@ Rust and add a window for your fingers. Rust itself comes from <https://rustup.r
 own version (1.85) is too old, because the app needs 1.92 or newer:
 
 ```bash
-sudo apt install g++ pkg-config libopencv-features2d-dev libopencv-calib3d-dev libgtk-4-dev libadwaita-1-dev
+sudo apt install g++ pkg-config libopencv-features2d-dev libopencv-calib3d-dev libusb-1.0-0-dev libgtk-4-dev libadwaita-1-dev
 
 (cd fp0081d && cargo build --release)      # build as your normal user
 sudo bash fp0081d/switch-to-rust.sh        # goes back to Python by itself if it does not work

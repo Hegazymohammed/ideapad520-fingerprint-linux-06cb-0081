@@ -9,8 +9,14 @@
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo bash $0"; exit 1; }
 cd "$(dirname "$0")" || exit 1
 [ -x target/release/fp0081d ] || { echo "Build it first (without sudo): cargo build --release"; exit 1; }
+# Root is about to run this program, so nobody else may be able to change it.
+if [ -n "$(find . target target/release target/release/fp0081d -maxdepth 0 \( -perm -o+w -o -type l \))" ]; then
+    echo "Other users can change target/release/fp0081d or its folder. Stopped."; exit 1
+fi
 user=${SUDO_USER:-root}
 
+# A copy that only root can change, so that it stays the same during the test.
+program=/usr/local/libexec/fp0081d-test
 state=/var/lib/fp0081
 # The service to start again at the end: Rust (fp0081d) or Python (fp0081-bridge).
 before=fp0081-bridge
@@ -25,10 +31,12 @@ finish() {
     [ -n "$service" ] && kill "$service" 2>/dev/null && wait "$service" 2>/dev/null
     # The Rust service replaced the saved pictures, but Python needs them. Put them back.
     [ -n "$copied" ] && rm -rf "$state/templates" && mv "$backup" "$state/templates"
+    rm -f $program
     systemctl start "$before" && echo "The normal service ($before) is running again."
 }
 trap finish EXIT
 trap 'echo; echo "Ending the test..."; [ -n "$service" ] && exit 1' INT TERM HUP
+install -D -o root -g root -m 0755 target/release/fp0081d $program || exit 1
 systemctl stop "$before" || exit 1
 if [ $before = fp0081-bridge ] && [ -d "$state/templates" ]; then
     # Not the name "templates-before-rust": the service deletes that one.
@@ -40,11 +48,11 @@ fi
 
 if [ "$1" = open ]; then
     echo "Normal service stopped. Starting the Rust service; press Ctrl+C to end the test."
-    target/release/fp0081d run
+    $program run
     exit
 fi
 
-target/release/fp0081d run 2> >(sed -u 's/^/      [Rust] /' >&2) &
+$program run 2> >(sed -u 's/^/      [Rust] /' >&2) &
 service=$!
 sleep 4
 kill -0 "$service" 2>/dev/null || { echo "The Rust service did not start."; exit 1; }

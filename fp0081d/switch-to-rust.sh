@@ -5,6 +5,10 @@
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo bash $0"; exit 1; }
 cd "$(dirname "$0")" || exit 1
 [ -x target/release/fp0081d ] || { echo "Build it first (without sudo): cargo build --release"; exit 1; }
+# Root is about to run this program, so nobody else may be able to change it.
+if [ -n "$(find . target target/release target/release/fp0081d -maxdepth 0 \( -perm -o+w -o -type l \))" ]; then
+    echo "Other users can change target/release/fp0081d or its folder. Stopped."; exit 1
+fi
 
 back() {
     echo "Going back to Python..."

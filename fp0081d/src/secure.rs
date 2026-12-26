@@ -250,6 +250,11 @@ impl<R: CryptoRng> Session<R> {
             }
             answer.extend(self.sensors.open(DATA, content)?);
         }
+        // Every real answer has at least a status. Without this check, an answer that proves
+        // nothing (no encrypted part at all) would be passed on.
+        if answer.is_empty() {
+            return Err(Error::Protocol("empty answer"));
+        }
         Ok(answer)
     }
 }
@@ -377,6 +382,19 @@ mod tests {
         }
         assert!(sensor.0.is_empty());
         assert!(session.rng.0.is_empty());
+    }
+
+    #[test]
+    fn empty_answers_are_refused() {
+        let (mut sensor, pairing, rng) = setup();
+        let mut session = Session::open(&mut sensor, &pairing, rng).unwrap();
+        sensor.0[0].1.clear();
+        let first = match bytes("command")[0][..] {
+            [0x01] => Command::RomInfo,
+            _ => Command::FlashInfo,
+        };
+        let answer = session.exchange(&mut sensor, first);
+        assert!(matches!(answer, Err(Error::Protocol("empty answer"))));
     }
 
     #[test]

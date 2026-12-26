@@ -58,7 +58,7 @@ New folder `fp0081d/`. The Python code stays unchanged as the reference.
 
 | Need | Choice |
 |---|---|
-| USB | `rusb` (libusb) |
+| USB | `rusb` with Debian's libusb |
 | Crypto | RustCrypto: `p256`, `aes`, `cbc`, `hmac`, `sha2`; `zeroize` to clear keys |
 | D-Bus | `zbus` |
 | SIFT, RANSAC | Debian's OpenCV 4.10, through a small C++ file of our own with one or two functions |
@@ -66,8 +66,7 @@ New folder `fp0081d/`. The Python code stays unchanged as the reference.
 Keeping OpenCV is deliberate: the threshold of 25 was tuned on its scores. A different SIFT would need
 new tuning and much more finger data. This is the only `unsafe` code.
 
-It needs two build packages, `libopencv-features2d-dev` and `libopencv-calib3d-dev`. The matching OpenCV
-libraries are already installed.
+It needs the build packages `libopencv-features2d-dev`, `libopencv-calib3d-dev` and, for USB, `libusb-1.0-0-dev`.
 
 ## 4. Behaviour that changes on purpose
 

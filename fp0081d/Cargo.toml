@@ -1,6 +1,6 @@
 [package]
 name = "fp0081d"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
 authors = ["Hegazymohammed"]
 license = "MIT"
@@ -8,8 +8,8 @@ repository = "https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06c
 description = "Fingerprint service for the Synaptics 06cb:0081 sensor"
 
 [dependencies]
-# "vendored" builds libusb from source, so no extra Debian package is needed.
-rusb = { version = "0.9", features = ["vendored"] }
+# Uses Debian's libusb, so that Debian's security updates reach it. build.rs checks that it is there.
+rusb = "0.9"
 
 # Encryption building blocks. The sensor's protocol is not standard TLS, so no TLS library fits.
 aes = { version = "0.9", features = ["zeroize"] }

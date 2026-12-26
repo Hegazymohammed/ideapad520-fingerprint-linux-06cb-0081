@@ -17,7 +17,7 @@ connects fprintd. The Rust version never writes to the sensor's flash, so it can
 ## Build
 
 ```bash
-sudo apt install g++ pkg-config libopencv-features2d-dev libopencv-calib3d-dev
+sudo apt install g++ pkg-config libopencv-features2d-dev libopencv-calib3d-dev libusb-1.0-0-dev
 cd fp0081d && cargo build --release
 ```
 
