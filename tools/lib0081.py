@@ -16,7 +16,7 @@ import time
 from validitysensor.usb import usb
 from validitysensor.tls import tls
 from validitysensor.init_flash import init_flash
-from validitysensor.flash import read_tls_flash
+from validitysensor.flash import get_flash_info, read_tls_flash
 from validitysensor.util import assert_status
 
 BLOBS = os.environ.get('FP0081_BLOBS',
@@ -38,10 +38,11 @@ def _load_programs():
     return _programs
 
 
-def open_session(attempts: int = 6, clean: bool = True):
+def open_session(attempts: int = 6, clean: bool = True, may_pair: bool = False):
     """Open a session. With clean=True the sensor is first rebooted, so that no capture
-    program or capture left running by an earlier (killed) process gets in the way."""
-    _open(attempts)
+    program or capture left running by an earlier (killed) process gets in the way.
+    Only pair_0081.py sets may_pair: then a sensor without partitions is formatted and paired."""
+    _open(attempts, may_pair)
     if clean:
         try:
             tls.app(b'\x05\x02\x00')
@@ -52,7 +53,11 @@ def open_session(attempts: int = 6, clean: bool = True):
         _open(attempts)
 
 
-def _open(attempts: int = 6):
+class NotPaired(Exception):
+    pass
+
+
+def _open(attempts: int = 6, may_pair: bool = False):
     """Open the USB device and an encrypted session with the stored (Linux) pairing.
     Retries while the sensor is still rebooting from a previous session."""
     for i in range(attempts):
@@ -60,7 +65,10 @@ def _open(attempts: int = 6):
             release()
             tls.reset()
             usb.open(0x06cb, 0x0081)
-            init_flash()
+            if may_pair:
+                init_flash()
+            elif not get_flash_info().partitions:
+                raise NotPaired('the sensor is not paired; it was not changed')
             usb.send_init()
             tls.parse_tls_flash(read_tls_flash())
             tls.open()
@@ -70,7 +78,7 @@ def _open(attempts: int = 6):
         except Exception as e:
             logging.getLogger('fp0081').warning('sensor open attempt %d failed: %r', i + 1, e)
             release()
-            if i == attempts - 1:
+            if i == attempts - 1 or isinstance(e, NotPaired):
                 raise
             time.sleep(2)
 

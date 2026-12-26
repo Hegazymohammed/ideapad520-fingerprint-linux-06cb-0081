@@ -90,11 +90,13 @@ class Templates:
                 f.write(px)
         referenced = self.referenced()
         self.gc(referenced)
-        best = (0, None)
+        best = (0, None, False)
         for t in referenced:
-            s = M.score_template(self.features(t), probe)
-            best = max(best, (s, t), key=lambda x: x[0])
-        if best[0] >= M.THRESHOLD:
+            scores = [M.score_pair(probe, f) for f in self.features(t)]
+            # One lucky comparison is not enough, if there is more than one picture to compare with.
+            confirmed = sum(s >= M.THRESHOLD for s in scores) >= min(2, len(scores))
+            best = max(best, (max(scores, default=0), t, confirmed), key=lambda x: x[0])
+        if best[0] >= M.THRESHOLD and best[2]:
             log.info('match %s (score %d)', best[1], best[0])
             return best[1]
         log.info('no enrolled match (best score %d)', best[0])

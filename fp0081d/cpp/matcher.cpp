@@ -2,13 +2,16 @@
 //
 // Same steps and settings as tools/matcher0081.py: SIFT points, ratio test, then a RANSAC search
 // for one rotation and shift that explains the matches. The score is the number of points that
-// agree. The limit for accepting a finger was tuned on these scores: do not change the settings.
+// agree, where each point counts once. The limit for accepting a finger was tuned on these scores: do not change the settings.
 //
 // No C++ exception may reach Rust, so every function catches them and reports an error instead.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include <opencv2/calib3d.hpp>
@@ -52,7 +55,16 @@ int score(const Features &probe, const Features &enrolled) {
     const double size = std::hypot(move.at<double>(0, 0), move.at<double>(1, 0));
     if (!(size > 0.85 && size < 1.15))
         return 0;
-    return cv::countNonZero(agrees);
+    // SIFT can report one place several times, and several points can match the same one. Count
+    // each place once, on both sides: otherwise a few places could give a high score.
+    std::set<std::pair<float, float>> places_from, places_to;
+    for (size_t i = 0; i < agrees.size(); i++) {
+        if (agrees[i]) {
+            places_from.emplace(from[i].x, from[i].y);
+            places_to.emplace(to[i].x, to[i].y);
+        }
+    }
+    return static_cast<int>(std::min(places_from.size(), places_to.size()));
 }
 
 } // namespace

@@ -9,6 +9,6 @@ which the 0081 does not have."""
 import pv_env  # noqa: F401
 import lib0081
 
-lib0081.open_session(attempts=8, clean=False)
+lib0081.open_session(attempts=8, clean=False, may_pair=True)
 lib0081.close_session()
 print('PAIRED: encrypted session opened with the new pairing')

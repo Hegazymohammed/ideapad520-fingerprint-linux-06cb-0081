@@ -20,7 +20,7 @@ use p256::elliptic_curve::rand_core::{OsRng, RngCore};
 
 use crate::error::{Error, Result};
 use crate::image::{Image, HEIGHT, WIDTH};
-use crate::matcher::{Features, THRESHOLD};
+use crate::matcher::{Features, NEEDED_HITS, THRESHOLD};
 
 const PREFIX: &str = "fp0081-";
 const ID_DIGITS: usize = 16;
@@ -40,6 +40,10 @@ struct Candidate {
     pictures: Vec<Picture>,
     last_touch: Instant,
 }
+
+/// How often each enrolled finger fitted during one touch.
+#[derive(Default)]
+pub struct Hits(BTreeMap<String, u32>);
 
 pub struct Templates {
     folder: PathBuf,
@@ -109,16 +113,27 @@ impl Templates {
         Ok(())
     }
 
-    /// The enrolled finger that fits, if any, and the best score, also if it was too low.
-    pub fn find(&self, touch: &Features) -> Result<(Option<&str>, u32)> {
-        let mut best = (None, 0);
-        for (id, pictures) in &self.enrolled {
-            let score = touch.best_score(pictures)?;
-            if score > best.1 {
-                best = ((score >= THRESHOLD).then_some(id.as_str()), score);
+    /// Compares one picture of a touch. Returns the enrolled finger that fits, if any, and the best
+    /// score, also if it was too low. `hits` collects the good comparisons of the whole touch, so
+    /// start each touch with an empty one.
+    pub fn find(&self, picture: &Features, hits: &mut Hits) -> Result<(Option<&str>, u32)> {
+        let (mut found, mut found_score, mut best) = (None, 0, 0);
+        for (id, enrolled) in &self.enrolled {
+            let mut highest = 0;
+            for other in enrolled {
+                let score = picture.score(other)?;
+                highest = highest.max(score);
+                if score >= THRESHOLD {
+                    *hits.0.entry(id.clone()).or_default() += 1;
+                }
+            }
+            best = best.max(highest);
+            let enough = hits.0.get(id).is_some_and(|&n| n >= NEEDED_HITS);
+            if enough && highest >= THRESHOLD && highest > found_score {
+                (found, found_score) = (Some(id.as_str()), highest);
             }
         }
-        Ok(best)
+        Ok((found, best))
     }
 
     /// Remembers a touch that fits no enrolled finger, and returns its id: the same id as before
@@ -282,7 +297,7 @@ pub(crate) mod tests {
     }
 
     fn find(t: &Templates, finger: u32, shift: f64) -> Option<String> {
-        t.find(&touch(finger, shift).1)
+        t.find(&touch(finger, shift).1, &mut Hits::default())
             .unwrap()
             .0
             .map(str::to_owned)
@@ -322,10 +337,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn one_good_comparison_is_not_enough() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        folders.fprintd_saves(&id);
+        t.refresh().unwrap();
+        // Only one enrolled picture: the second good picture of the same touch confirms it.
+        let mut hits = Hits::default();
+        let (found, score) = t.find(&touch(1, 1.0).1, &mut hits).unwrap();
+        assert_eq!(found, None);
+        assert!(score >= THRESHOLD);
+        assert_eq!(t.find(&touch(2, 1.0).1, &mut hits).unwrap().0, None);
+        assert_eq!(t.find(&touch(1, 2.0).1, &mut hits).unwrap().0, Some(&*id));
+        // A new touch starts again.
+        assert_eq!(find(&t, 1, 1.0), None);
+    }
+
+    #[test]
     fn unreadable_fprintd_folder_deletes_nothing() {
         let folders = Folders::new();
         let mut t = folders.open();
         let id = remember(&mut t, 1, 0.0);
+        remember(&mut t, 1, 2.0);
         folders.fprintd_saves(&id);
         t.refresh().unwrap();
         fs::rename(folders.0.join("fprint"), folders.0.join("gone")).unwrap();
@@ -373,9 +407,10 @@ pub(crate) mod tests {
         let folders = Folders::new();
         let mut t = folders.open();
         let id = remember(&mut t, 1, 0.0);
+        remember(&mut t, 1, 2.0);
         folders.fprintd_saves(&id);
         t.refresh().unwrap();
-        fs::write(folders.ours().join(&id).join("01.raw"), "short").unwrap();
+        fs::write(folders.ours().join(&id).join("02.raw"), "short").unwrap();
         fs::write(folders.ours().join("notes.txt"), "keep me").unwrap();
         let t = folders.open();
         assert_eq!(find(&t, 1, 1.0), Some(id.clone()));
@@ -397,7 +432,7 @@ pub(crate) mod tests {
         probes.sort();
         let scores = probes.iter().map(|p| {
             let touch = Features::of(&Image::new(fs::read(p).unwrap()).unwrap()).unwrap();
-            match t.find(&touch).unwrap() {
+            match t.find(&touch, &mut Hits::default()).unwrap() {
                 (Some(_), score) => score,
                 (None, _) => 0,
             }

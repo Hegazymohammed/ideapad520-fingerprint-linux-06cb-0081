@@ -3,7 +3,7 @@
 SIFT keypoints on the cleaned image, Lowe ratio test, then a RANSAC similarity transform
 (rotation + translation, scale near 1). The score is the number of geometrically consistent
 matches. A template is a list of feature sets from several enroll touches; a probe is
-scored against each and the best score counts.
+scored against each and the best score counts. Each point counts once.
 """
 import cv2
 import numpy as np
@@ -46,7 +46,9 @@ def score_pair(a, b) -> int:
     s = float(np.hypot(M[0, 0], M[1, 0]))
     if not 0.85 < s < 1.15:  # same sensor, same resolution: scale must stay ~1
         return 0
-    return int(inl.sum())
+    # Count each place once, on both sides: SIFT can report one place several times.
+    ok = inl.ravel().astype(bool)
+    return min(len({tuple(p) for p in src[ok]}), len({tuple(p) for p in dst[ok]}))
 
 
 def score_template(template, probe) -> int:

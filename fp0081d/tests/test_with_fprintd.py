@@ -15,6 +15,7 @@ import threading
 import time
 
 import dbus
+import dbus.lowlevel
 import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
@@ -25,6 +26,7 @@ work = tempfile.mkdtemp(prefix='fp0081d-e2e-')
 os.chmod(work, 0o700)
 path = lambda n: os.path.join(work, n)  # noqa: E731
 processes = []
+BUS = 'org.freedesktop.DBus'
 
 
 def start(name, cmd, **kw):
@@ -106,11 +108,68 @@ def verify(finger, shift, word):
     print('ok  finger %d: %s (%.0f ms after the touch)' % (finger, word, took * 1000))
 
 
+def fake_signals():
+    """Any program may send signals directly to our service. They must have no effect."""
+    device = '/net/reactivated/Fprint/Device/0'
+    other = dbus.bus.BusConnection('unix:path=' + path('bus'))  # an ordinary program
+    daemon = dbus.Interface(other.get_object(BUS, '/org/freedesktop/DBus'), BUS)
+    ours = [n for n in daemon.ListNames() if n.startswith(':') and daemon.GetConnectionUnixProcessID(n) == service.pid]
+
+    def fake(needed):
+        m = dbus.lowlevel.SignalMessage(device, 'org.freedesktop.DBus.Properties', 'PropertiesChanged')
+        m.append('net.reactivated.Fprint.Device', {'finger-needed': dbus.Boolean(needed)},
+                 dbus.Array([], signature='s'), signature='sa{sv}as')
+        send(m)
+
+    def send(m):
+        for n in ours:
+            m.set_destination(n)
+            other.send_message(m)
+        other.flush()
+
+    assert ours
+    time.sleep(1)
+    before = log('service')
+    fake(True)
+    time.sleep(0.5)
+    touch(1, 2.0)
+    time.sleep(2)
+    assert log('service') == before, 'the sensor was used although fprintd did not ask:' + log('service')[len(before):]
+    print('ok  a fake "finger needed" is ignored')
+
+    p = client('fprintd-verify')
+    until('fprintd-verify starts', lambda: any('Verify started' in x or 'erifying' in x for x in p.lines))
+    time.sleep(0.3)
+    fake(False)
+    m = dbus.lowlevel.SignalMessage('/org/freedesktop/DBus', BUS, 'NameOwnerChanged')
+    m.append('net.reactivated.Fprint', ':1.1', '', signature='sss')
+    send(m)
+    # The touch from above is still waiting in the pretend sensor and is recognised now.
+    finish(p, 'verify-match')
+    print('ok  a fake "finger not needed" and a fake end of fprintd are ignored')
+
+    # A touch before the check began must not answer it, also not for the same program.
+
+    fprint = dbus.Interface(other.get_object('net.reactivated.Fprint', device), 'net.reactivated.Fprint.Device')
+    fprint.Claim('')
+    fake(True)
+    time.sleep(0.5)
+    before = log('service')
+    touch(2, 0.0)
+    time.sleep(2)
+    assert log('service') == before
+    fprint.Release()
+    print('ok  no touch is read before a check begins')
+    p = client('fprintd-verify')  # uses up the touch that is still waiting
+    finish(p, 'verify-no-match')
+    time.sleep(1)
+
+
 try:
     config = path('bus.conf')
     open(config, 'w').write('''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd"><busconfig><listen>unix:path=%s</listen><servicedir>%s</servicedir>
- <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>''' % (path('bus'), work))
+ <policy context="default"><allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>''' % (path('bus'), work))
     open(path('net.reactivated.Fprint.service'), 'w').write('[D-BUS Service]\nName=net.reactivated.Fprint\nExec=/usr/libexec/fprintd\n')
     env = dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS='unix:path=' + path('bus'), STATE_DIRECTORY=path('fprint'),
                FP_VIRTUAL_DEVICE=path('sock'), FP_VIRTUAL_DEVICE_HOT_SECONDS='-1', LC_ALL='C')
@@ -146,6 +205,7 @@ try:
     verify(1, 3.0, 'verify-match')
     time.sleep(1)
     verify(2, 0.0, 'verify-no-match')
+    fake_signals()
     assert len(saved()) == 1, 'an unknown finger was saved'
     print('ok  the unknown finger was not saved')
 

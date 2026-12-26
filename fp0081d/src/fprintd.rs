@@ -25,6 +25,8 @@ const FPRINTD: &str = "net.reactivated.Fprint";
 const DEVICE: &str = "net.reactivated.Fprint.Device";
 const MANAGER: &str = "net.reactivated.Fprint.Manager";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+/// The sender of messages that come from the bus itself.
+const BUS: &str = "org.freedesktop.DBus";
 const NEEDED: &str = "finger-needed";
 /// The name libfprint gives to its virtual device. Other fingerprint readers are not ours.
 const VIRTUAL_DEVICE: &str = "Virtual device for debugging";
@@ -136,13 +138,16 @@ impl From<zbus::Error> for Error {
 
 struct Listener {
     connection: Connection,
+    /// fprintd's own address on the bus when we started, if it was running.
+    fprintd: Option<String>,
     messages: MessageIterator,
 }
 
 impl Listener {
     fn connect() -> Result<Self> {
         let connection = Connection::system()?;
-        // The bus itself checks that these really come from fprintd.
+        // These rules only choose what the bus forwards to us. They are no protection: any program
+        // can send a signal directly to our address. `run` checks who sent it.
         let changed = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(FPRINTD)?
@@ -153,7 +158,7 @@ impl Listener {
         // Tells when fprintd starts or ends.
         let owner = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender("org.freedesktop.DBus")?
+            .sender(BUS)?
             .member("NameOwnerChanged")?
             .arg(0, FPRINTD)?
             .build();
@@ -161,8 +166,12 @@ impl Listener {
         let bus = zbus::blocking::fdo::DBusProxy::new(&connection)?;
         bus.add_match_rule(changed).map_err(|_| Error::DBus)?;
         bus.add_match_rule(owner).map_err(|_| Error::DBus)?;
+        // Only now, so that a start of fprintd in between is not missed. An error means that it is
+        // not running.
+        let fprintd = bus.get_name_owner(FPRINTD.try_into().map_err(|_| Error::DBus)?);
         Ok(Listener {
             connection,
+            fprintd: fprintd.ok().map(|o| o.to_string()),
             messages,
         })
     }
@@ -189,15 +198,26 @@ impl Listener {
 
     fn run(self, watcher: &Watcher) {
         let mut ours: Option<String> = None;
+        let mut fprintd = self.fprintd.clone();
         for message in self.messages.clone() {
             let Ok(message) = message else { return };
+            // The bus fills in the sender, so nobody can fake it.
+            let sender = message.header().sender().map(|s| s.to_string());
             if let Some(signal) = NameOwnerChanged::from_message(message.clone()) {
-                if signal.args().is_ok_and(|a| a.name == FPRINTD) {
+                if sender.as_deref() != Some(BUS) {
+                    continue;
+                }
+                let Ok(args) = signal.args() else { continue };
+                if args.name == FPRINTD {
                     // fprintd started or ended; either way it is not waiting for a finger now.
                     ours = None;
+                    fprintd = args.new_owner.as_ref().map(|o| o.to_string());
                     watcher.set_needed(false);
                 }
             } else if let Some(signal) = PropertiesChanged::from_message(message.clone()) {
+                if fprintd.is_none() || sender != fprintd {
+                    continue; // not from fprintd
+                }
                 let Ok(args) = signal.args() else { continue };
                 let Some(value) = args.changed_properties.get(NEEDED) else {
                     continue;

@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use crate::capture::{capture, for_at_most, load_program};
 use crate::error::{Error, Result};
 use crate::fprintd::{report, Event, Report, Watcher};
-use crate::matcher::{Features, THRESHOLD};
+use crate::matcher::{Features, NEEDED_HITS, THRESHOLD};
 use crate::sensor::Device;
-use crate::templates::Templates;
+use crate::templates::{Hits, Templates};
 
 /// How often deleted fingerprints are looked for while nothing else happens.
 const REFRESH: Duration = Duration::from_secs(30);
@@ -148,14 +148,15 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
         }
     }
 
-    /// Each picture is compared as soon as it arrives, and the first match ends the touch. Only
-    /// if none of the pictures matches, the finger is unknown.
+    /// Each picture is compared as soon as it arrives, and the touch ends when enough comparisons
+    /// fit (`NEEDED_HITS`). Only if none of the pictures matches, the finger is unknown.
     fn touch(&mut self, sensor: &mut D) -> Result<Touch> {
         let mut known = None;
         let mut best_unknown = None;
         let mut failed = None;
         let mut number = 0;
         let mut scores = Vec::new();
+        let mut hits = Hits::default();
         let mut first = None;
         let count = capture(
             sensor,
@@ -167,7 +168,7 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
                     return ControlFlow::Continue(());
                 }
                 let found = Features::of(&image).and_then(|features| {
-                    let (id, score) = self.templates.find(&features)?;
+                    let (id, score) = self.templates.find(&features, &mut hits)?;
                     scores.push(score);
                     let found = id.map(|id| (id.to_owned(), score));
                     if found.is_none() {
@@ -201,7 +202,9 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
         }
         match best_unknown {
             Some((image, features)) => {
-                eprintln!("finger not recognised, scores {scores:?}, needed {THRESHOLD}");
+                eprintln!(
+                    "finger not recognised, scores {scores:?}, needed {THRESHOLD} in {NEEDED_HITS} comparisons"
+                );
                 Ok(Touch::Unknown(self.templates.remember(image, features)?))
             }
             None => {

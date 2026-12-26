@@ -26,7 +26,7 @@ fprintd-verify            # should say verify-match
 sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, resume from suspend
 ```
 
-### Easiest on Debian 13: the ready packages (version 1.1.0)
+### Easiest on Debian 13: the ready packages (version 1.2.0)
 
 For 64-bit Intel and AMD computers. No Rust and no building needed:
 
@@ -121,11 +121,11 @@ GNOME / sudo ──PAM── pam_fprintd ──D-Bus── fprintd + libfprint "
    chip**: the Windows driver computes and stores templates itself. libfprint's usual matcher
    (NBIS/bozorth3 minutiae) fails on images this small (5-11 minutiae, even a self-match scores 0),
    so `matcher0081.py` uses SIFT keypoints on cleaned images plus a RANSAC rotation/translation
-   check, best of 5 enrolled images; accept at >= 25 consistent points. On the author's data:
+   check against each enrolled image; it needs >= 25 consistent points in two comparisons. On the author's data:
    genuine finger mostly 50-160, other fingers 0-5.
 5. **fprintd integration.** fprintd runs libfprint's built-in `virtual_device` driver
    (`FP_VIRTUAL_DEVICE=/run/fprintd-0081/sock`). The bridge sends `SCAN <id>` *only while fprintd
-   reports `finger-needed`*, so no stale scan can be queued. A verify passes only if `<id>` is the
+   reports `finger-needed`* and drops a touch that comes too late. A verify passes only if `<id>` is the
    id fprintd stored at enrollment, and the bridge only sends that id when the image matches that
    template. Because stock fprintd and pam_fprintd are used, GNOME's lock screen, GDM login and
    `sudo` work unchanged. (fprintd shows the device as "Virtual device for debugging"; that is

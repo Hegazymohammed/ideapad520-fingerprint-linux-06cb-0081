@@ -5,11 +5,20 @@
 # What it does:
 #  1. installs the Python libraries from Debian (OpenCV, NumPy, PyUSB, cryptography, YAML)
 #  2. copies the driver files to /opt/fp0081
-#  3. re-pairs the sensor as root (factory reset + new pairing; keys from this laptop's DMI serial)
+#  3. re-pairs the sensor as root, after asking (factory reset + new pairing; keys from this laptop's DMI serial)
 #  4. installs fp0081-bridge.service and tells fprintd to use it (libfprint virtual_device driver)
 # It does NOT change PAM / login. Enabling fingerprint login is a separate step (pam-auth-update).
 set -eu
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
+
+echo "This installs the older Python service and pairs the sensor again with this laptop:"
+echo "  - It erases the pairing that is stored in the sensor now."
+echo "  - If you also use Windows, its fingerprint login stops working until you set it up again there."
+echo "  - Do not switch the laptop off while it runs."
+printf 'Type PAIR to continue, or press Enter to stop: '
+read -r answer || answer=
+[ "$answer" = PAIR ] || { echo "Stopped. Nothing was changed."; exit 1; }
+
 SRC=$(cd "$(dirname "$0")" && pwd)
 DST=/opt/fp0081
 

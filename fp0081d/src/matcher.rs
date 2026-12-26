@@ -9,6 +9,9 @@ use crate::opencv::RawPoints;
 /// A finger is accepted from this score on. Tuned together with the matcher settings in
 /// `cpp/matcher.cpp`; see section 7 of `docs/01-analysis.md` for how little data it is based on.
 pub const THRESHOLD: u32 = 25;
+/// How many comparisons must reach `THRESHOLD` before a touch is accepted: one new picture against
+/// two enrolled ones, or two new pictures. A single lucky comparison is not enough.
+pub const NEEDED_HITS: u32 = 2;
 
 /// What the matcher needs to know about one picture.
 pub struct Features(RawPoints);
@@ -60,11 +63,11 @@ mod tests {
     fn scores_are_the_same_as_in_python() {
         let enrolled = features(1, (0.0, 0.0), 0.0);
         for (shift, turn, python) in [
-            ((0.0, 0.0), 0.0, 97),
-            ((9.0, -6.0), 0.0, 61),
-            ((4.0, 5.0), 0.0, 81),
-            ((4.0, 5.0), 0.1, 21),
-            ((4.0, 5.0), 0.3, 9),
+            ((0.0, 0.0), 0.0, 71),
+            ((9.0, -6.0), 0.0, 46),
+            ((4.0, 5.0), 0.0, 60),
+            ((4.0, 5.0), 0.1, 18),
+            ((4.0, 5.0), 0.3, 8),
         ] {
             let score = features(1, shift, turn).score(&enrolled).unwrap();
             assert_eq!(score, python, "shift {shift:?} turn {turn}");
