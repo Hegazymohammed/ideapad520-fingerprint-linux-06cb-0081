@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 arch=$(dpkg --print-architecture)
 maintainer="Hegazymohammed <78029940+Hegazymohammed@users.noreply.github.com>"
-homepage=https://github.com/Hegazymohammed/ideapad-fingerprint-linux-06cb-0081
+homepage=https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 umask 022

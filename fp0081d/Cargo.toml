@@ -4,7 +4,7 @@ version = "1.1.0"
 edition = "2021"
 authors = ["Hegazymohammed"]
 license = "MIT"
-repository = "https://github.com/Hegazymohammed/ideapad-fingerprint-linux-06cb-0081"
+repository = "https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081"
 description = "Fingerprint service for the Synaptics 06cb:0081 sensor"
 
 [dependencies]
