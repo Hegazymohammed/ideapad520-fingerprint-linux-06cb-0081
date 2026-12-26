@@ -10,6 +10,13 @@ Lenovo's Windows driver.
 > fprintd 1.94.5, libfprint 1.94.9. Not tested on other laptops yet; reports are welcome.
 > Your password always keeps working as a fallback.
 
+> **Experimental.** The matcher was tested with very few people. How often it accepts a wrong finger is not known.
+> Do not use it on a laptop with important data, and do not use it for `sudo` if that worries you.
+> - Your password still works and must stay strong. Anyone who knows it does not need your finger.
+> - Touch the sensor only when *you* started something that asks for it.
+> - Pairing erases the fingerprint setup of Windows.
+> - To turn it off: `sudo pam-auth-update`, and in GNOME Settings > System > Users.
+
 Check that you have this sensor:
 
 ```bash
@@ -168,6 +175,16 @@ Windows driver. The recordings themselves are not published (they contain keys a
 - The matcher is new and was tuned on one person's fingers (about 60 touches). It rejected every
   other finger tested, but it has not been evaluated like a commercial matcher. Treat fingerprint
   as a convenience; keep a good password.
+- There is no check for fake fingers, for example made of glue.
+- A message like "a program asks for your finger" cannot say *which* program asks. A bad program could start `sudo`
+  and wait for your touch. This is a known, disputed fprintd issue (CVE-2024-37408).
+- The pairing secret is made from the laptop's serial number, which is often printed under the laptop. That is
+  Synaptics' design. Knowing it does not log anyone in, because the finger is compared on the laptop.
+- The sensor does not number its answers, so old ones can be played back within one connection by someone with
+  access to its cable inside the laptop. The connection closes after 5 seconds without use.
+- The sensor's own programs in `blobs_81/` and `blobs/` are encrypted by Synaptics. Nobody outside can read them.
+- The Rust service has strict systemd limits, but still the user id of root: only root can read the serial number,
+  the USB sensor and fprintd's folder.
 - The socket `/run/fprintd-0081/sock` is root-only (0700). Anyone who can write to it can claim a
   scan, so do not loosen its permissions.
 - The Rust service stores no pictures, only the points that it compares, root-only in
@@ -175,6 +192,8 @@ Windows driver. The recordings themselves are not published (they contain keys a
   stolen. The Python service stores pictures there.
 - After a reboot, logging in with a finger cannot unlock the GNOME keyring (it is encrypted with
   your password); GNOME will ask for the password once.
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 

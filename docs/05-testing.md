@@ -4,7 +4,7 @@
 
 | Command | What it checks |
 |---|---|
-| `cd fp0081d && cargo test` | protocol, encryption, pictures, matcher, templates, service (57 tests) |
+| `cd fp0081d && cargo test` | protocol, encryption, pictures, matcher, templates, service (63 tests, and 5 more that need the sensor or private data) |
 | `cd fp0081d && cargo build --release --examples && python3 tests/test_with_fprintd.py` | the whole service with the real fprintd on a private D-Bus, with made-up fingers |
 | `cd fp0081-ui && cargo test` | finger names, fprintd's signals, which message is shown (10 tests) |
 | `cargo clippy --all-targets -- -D warnings` in both folders | no warnings |
