@@ -64,4 +64,7 @@ tools: install, setup (no sensor, sensor error, pairing refused, pairing accepte
 from an older version, replacing a hand-made installation, remove and purge. `apt` finds all needed
 packages on Debian 13.
 
-Not tested yet: the packages on a real laptop, and pairing with the packaged tools.
+On the author's laptop (2026-12-26): both packages installed with `apt`, and `fp0081-setup` replaced the
+hand-made installation. The sensor was already paired, the enrolled fingers were kept, and the service runs.
+
+Not tested yet: pairing with the packaged tools.

@@ -41,8 +41,8 @@ sudo fp0081-setup
 fingerprint setup of Windows. Then add a finger with the **Fingerprints** app. For login and `sudo` you
 also need `sudo apt install libpam-fprintd`.
 
-After that, Synaptic lists `fp0081d` and `fp0081-ui` and can remove them. The packages are new: they were
-tested in an isolated test system, but not yet on a real laptop, and pairing from the package is untested.
+After that, Synaptic lists `fp0081d` and `fp0081-ui` and can remove them. The packages are new:
+they work on the author's laptop, where the sensor was already paired. Pairing from the package is untested.
 
 ### Build it yourself: the faster Rust service and the app
 
