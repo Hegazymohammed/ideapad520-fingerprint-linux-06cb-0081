@@ -1,12 +1,13 @@
 //! The enrolled fingerprints, and the touches that may become one.
 //!
-//! fprintd cannot store our pictures. It only stores a short name ("id") for each finger, and we
-//! keep the pictures that belong to that id: `<folder>/fp0081-<16 hex digits>/00.raw` and so on,
-//! the same as the Python version, so existing fingerprints keep working.
+//! fprintd cannot store our data. It only stores a short name ("id") for each finger, and we keep
+//! the points of its pictures: `<folder>/fp0081-<16 hex digits>/00.points` and so on. The pictures
+//! themselves are never saved. The Python version and this one before 1.3.0 did save them
+//! (`00.raw`); those are read, and replaced by points once the sensor works.
 //!
 //! We are never told whether fprintd is enrolling or checking a finger. So an unknown touch gets
 //! a new id and becomes a *candidate*. Candidates stay in memory only. When an enrollment is
-//! finished, its id appears in fprintd's files, and only then are the pictures saved. A candidate
+//! finished, its id appears in fprintd's files, and only then are its points saved. A candidate
 //! can never open a login, because fprintd does not know its id.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,14 +31,12 @@ const CANDIDATE_PICTURES: usize = 8;
 /// fprintd's files are at `<user>/<driver>/<device>/<finger>`.
 const FPRINTD_DEPTH: usize = 6;
 
-/// One picture and what the matcher needs from it.
-struct Picture {
-    image: Image,
-    features: Features,
-}
+/// A copy with pictures, made by `try-service.sh` before 1.3.0. It is next to our folder.
+const OLD_COPY: &str = "templates-before-rust";
 
 struct Candidate {
-    pictures: Vec<Picture>,
+    /// The points of each picture.
+    pictures: Vec<Features>,
     last_touch: Instant,
 }
 
@@ -89,8 +88,7 @@ impl Templates {
                     self.candidates.insert(id.clone(), candidate);
                     return Err(e);
                 }
-                let features = candidate.pictures.into_iter().map(|p| p.features);
-                self.enrolled.insert(id.clone(), features.collect());
+                self.enrolled.insert(id.clone(), candidate.pictures);
             }
         }
 
@@ -138,13 +136,13 @@ impl Templates {
 
     /// Remembers a touch that fits no enrolled finger, and returns its id: the same id as before
     /// if it is the same finger again, as fprintd needs during enrollment.
-    pub fn remember(&mut self, image: Image, features: Features) -> Result<String> {
+    pub fn remember(&mut self, features: Features) -> Result<String> {
         self.candidates
             .retain(|_, c| c.last_touch.elapsed() < CANDIDATE_LIFE);
         let mut best = None;
         let mut best_score = THRESHOLD - 1;
         for (id, candidate) in &self.candidates {
-            let score = features.best_score(candidate.pictures.iter().map(|p| &p.features))?;
+            let score = features.best_score(&candidate.pictures)?;
             if score > best_score {
                 (best, best_score) = (Some(id.clone()), score);
             }
@@ -156,14 +154,47 @@ impl Templates {
         });
         candidate.last_touch = Instant::now();
         if candidate.pictures.len() < CANDIDATE_PICTURES {
-            candidate.pictures.push(Picture { image, features });
+            candidate.pictures.push(features);
         }
         Ok(id)
     }
 
+    /// Replaces the pictures that older versions saved by their points. Call it only when this
+    /// program works: the Python version cannot read points.
+    pub fn replace_pictures(&self) -> Result<()> {
+        let what = "replacing old pictures";
+        for id in self.enrolled.keys() {
+            for picture in files(&self.folder.join(id), "raw")? {
+                let Some(features) = load_picture(&picture)? else {
+                    continue; // damaged, and not used
+                };
+                let (points, new) = (
+                    picture.with_extension("points"),
+                    picture.with_extension("new"),
+                );
+                let bytes = features.to_bytes()?;
+                let replace = || -> std::io::Result<()> {
+                    match fs::remove_file(&new) {
+                        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
+                    write_private(&new, &bytes)?;
+                    fs::rename(&new, &points)?;
+                    fs::File::open(self.folder.join(id))?.sync_all()?;
+                    fs::remove_file(&picture)
+                };
+                replace().map_err(failed(what))?;
+            }
+        }
+        match fs::remove_dir_all(self.folder.with_file_name(OLD_COPY)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(failed(what)(e)),
+            _ => Ok(()),
+        }
+    }
+
     /// Writes to a temporary folder first and then renames it, so that a crash or power cut never
     /// leaves half a fingerprint behind.
-    fn save(&self, id: &str, pictures: &[Picture]) -> Result<()> {
+    fn save(&self, id: &str, pictures: &[Features]) -> Result<()> {
         let temporary = self.folder.join("new");
         match fs::remove_dir_all(&temporary) {
             Err(e) if e.kind() != ErrorKind::NotFound => {
@@ -171,16 +202,14 @@ impl Templates {
             }
             _ => {}
         }
+        let files: Vec<_> = pictures
+            .iter()
+            .map(Features::to_bytes)
+            .collect::<Result<_>>()?;
         let write = || -> std::io::Result<()> {
             DirBuilder::new().mode(0o700).create(&temporary)?;
-            for (n, picture) in pictures.iter().enumerate() {
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(temporary.join(format!("{n:02}.raw")))?;
-                file.write_all(picture.image.pixels())?;
-                file.sync_all()?;
+            for (n, bytes) in files.iter().enumerate() {
+                write_private(&temporary.join(format!("{n:02}.points")), bytes)?;
             }
             fs::rename(&temporary, self.folder.join(id))?;
             fs::File::open(&self.folder)?.sync_all()
@@ -197,26 +226,55 @@ fn new_id() -> String {
     format!("{PREFIX}{:016x}", OsRng.next_u64())
 }
 
-/// Reads the pictures of one enrolled finger.
-fn load(folder: &Path) -> Result<Vec<Features>> {
-    let reading = "reading a template";
+/// Writes a new file that only root can read.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+const READING: &str = "reading a template";
+
+/// The files with this ending, sorted.
+fn files(folder: &Path, ending: &str) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    for entry in fs::read_dir(folder).map_err(failed(reading))? {
-        let path = entry.map_err(failed(reading))?.path();
-        if path.extension().is_some_and(|e| e == "raw") {
+    for entry in fs::read_dir(folder).map_err(failed(READING))? {
+        let path = entry.map_err(failed(READING))?.path();
+        if path.extension().is_some_and(|e| e == ending) {
             files.push(path);
         }
     }
     files.sort();
+    Ok(files)
+}
+
+/// Reads one enrolled finger. Damaged files are skipped, so that the others still work.
+fn load(folder: &Path) -> Result<Vec<Features>> {
     let mut features = Vec::new();
-    for file in files {
-        let pixels = fs::read(file).map_err(failed(reading))?;
-        // A damaged picture is skipped, so that the others of this finger still work.
-        if pixels.len() == WIDTH * HEIGHT {
-            features.push(Features::of(&Image::new(pixels)?)?);
+    for file in files(folder, "points")? {
+        let bytes = fs::read(file).map_err(failed(READING))?;
+        features.extend(Features::from_bytes(&bytes));
+    }
+    for picture in files(folder, "raw")? {
+        // After a crash in `replace_pictures` both may exist; that is the same picture.
+        if !picture.with_extension("points").exists() {
+            features.extend(load_picture(&picture)?);
         }
     }
     Ok(features)
+}
+
+/// A picture of an older version. `None` if it is damaged.
+fn load_picture(file: &Path) -> Result<Option<Features>> {
+    let pixels = fs::read(file).map_err(failed(READING))?;
+    if pixels.len() != WIDTH * HEIGHT {
+        return Ok(None);
+    }
+    Features::of(&Image::new(pixels)?).map(Some)
 }
 
 /// Collects every id that appears in fprintd's files.
@@ -292,8 +350,7 @@ pub(crate) mod tests {
     }
 
     fn remember(t: &mut Templates, finger: u32, shift: f64) -> String {
-        let (image, features) = touch(finger, shift);
-        t.remember(image, features).unwrap()
+        t.remember(touch(finger, shift).1).unwrap()
     }
 
     fn find(t: &Templates, finger: u32, shift: f64) -> Option<String> {
@@ -369,7 +426,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_the_owner_can_read_saved_pictures() {
+    fn only_the_owner_can_read_saved_points() {
         let folders = Folders::new();
         let mut t = folders.open();
         let id = remember(&mut t, 1, 0.0);
@@ -378,7 +435,7 @@ pub(crate) mod tests {
         let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(folders.ours()), 0o700);
         assert_eq!(mode(folders.ours().join(&id)), 0o700);
-        assert_eq!(mode(folders.ours().join(&id).join("00.raw")), 0o600);
+        assert_eq!(mode(folders.ours().join(&id).join("00.points")), 0o600);
     }
 
     #[test]
@@ -403,7 +460,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn damaged_pictures_and_foreign_files_are_ignored() {
+    fn damaged_files_and_foreign_files_are_ignored() {
         let folders = Folders::new();
         let mut t = folders.open();
         let id = remember(&mut t, 1, 0.0);
@@ -411,10 +468,47 @@ pub(crate) mod tests {
         folders.fprintd_saves(&id);
         t.refresh().unwrap();
         fs::write(folders.ours().join(&id).join("02.raw"), "short").unwrap();
+        fs::write(folders.ours().join(&id).join("03.points"), "short").unwrap();
         fs::write(folders.ours().join("notes.txt"), "keep me").unwrap();
         let t = folders.open();
         assert_eq!(find(&t, 1, 1.0), Some(id.clone()));
         assert_eq!(folders.saved(), [id, "notes.txt".to_owned()]);
+    }
+
+    #[test]
+    fn old_pictures_are_replaced_by_points() {
+        let folders = Folders::new();
+        let id = format!("{PREFIX}0123456789abcdef");
+        let folder = folders.ours().join(&id);
+        let copy = folders.0.join(OLD_COPY);
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&copy).unwrap();
+        for n in 0..3 {
+            let picture = touch(1, f64::from(n)).0;
+            fs::write(folder.join(format!("0{n}.raw")), picture.pixels()).unwrap();
+        }
+        // As after a crash: the first picture was replaced already, the second only half.
+        fs::write(
+            folder.join("00.points"),
+            touch(1, 0.0).1.to_bytes().unwrap(),
+        )
+        .unwrap();
+        fs::write(folder.join("01.new"), "half").unwrap();
+        folders.fprintd_saves(&id);
+
+        let t = folders.open();
+        assert_eq!(t.enrolled[&id].len(), 3);
+        assert_eq!(find(&t, 1, 1.0), Some(id.clone()));
+        assert_eq!(files(&folder, "raw").unwrap().len(), 3, "not replaced yet");
+        t.replace_pictures().unwrap();
+        assert_eq!(files(&folder, "raw").unwrap().len(), 0);
+        assert_eq!(files(&folder, "new").unwrap().len(), 0);
+        assert!(!copy.exists());
+        let t = folders.open();
+        assert_eq!(t.enrolled[&id].len(), 3);
+        assert_eq!(find(&t, 1, 1.0), Some(id));
+        assert_eq!(find(&t, 2, 1.0), None);
+        t.replace_pictures().unwrap(); // nothing left to do
     }
 
     /// Developer check with fingers enrolled by the Python version. FP0081_STATE is a *copy* of
@@ -437,6 +531,18 @@ pub(crate) mod tests {
                 (None, _) => 0,
             }
         });
-        println!("CHECK {} {:?}", t.enrolled(), scores.collect::<Vec<_>>());
+        let scores: Vec<_> = scores.collect();
+        println!("CHECK {} {scores:?}", t.enrolled());
+        // The same again from the saved points.
+        t.replace_pictures().unwrap();
+        let again = Templates::open(&state.join("templates"), &state.join("fprint")).unwrap();
+        let after = probes.iter().map(|p| {
+            let touch = Features::of(&Image::new(fs::read(p).unwrap()).unwrap()).unwrap();
+            match again.find(&touch, &mut Hits::default()).unwrap() {
+                (Some(_), score) => score,
+                (None, _) => 0,
+            }
+        });
+        assert_eq!(after.collect::<Vec<_>>(), scores);
     }
 }

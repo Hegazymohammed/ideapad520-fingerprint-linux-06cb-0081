@@ -12,15 +12,10 @@ cd "$(dirname "$0")" || exit 1
 user=${SUDO_USER:-root}
 
 state=/var/lib/fp0081
-backup=$state/templates-before-rust
-if [ -d "$state/templates" ] && [ ! -e "$backup" ]; then
-    cp -a "$state/templates" "$backup.new" && mv "$backup.new" "$backup" || { echo "Backup failed, nothing was changed."; exit 1; }
-    echo "Your enrolled fingerprints were copied to $backup"
-fi
-
 # The service to start again at the end: Rust (fp0081d) or Python (fp0081-bridge).
 before=fp0081-bridge
 systemctl is-active --quiet fp0081d && before=fp0081d
+copied=
 service=
 added=
 verify=(fprintd-verify)
@@ -28,11 +23,20 @@ new=left-index-finger
 finish() {
     [ -n "$added" ] && fprintd-delete "$user" -f $new >/dev/null 2>&1 && echo "The test finger was deleted again."
     [ -n "$service" ] && kill "$service" 2>/dev/null && wait "$service" 2>/dev/null
+    # The Rust service replaced the saved pictures, but Python needs them. Put them back.
+    [ -n "$copied" ] && rm -rf "$state/templates" && mv "$backup" "$state/templates"
     systemctl start "$before" && echo "The normal service ($before) is running again."
 }
 trap finish EXIT
 trap 'echo; echo "Ending the test..."; [ -n "$service" ] && exit 1' INT TERM HUP
 systemctl stop "$before" || exit 1
+if [ $before = fp0081-bridge ] && [ -d "$state/templates" ]; then
+    # Not the name "templates-before-rust": the service deletes that one.
+    backup=$state/templates-during-test
+    [ ! -e "$backup" ] || { echo "$backup exists already, from a test that was cut off. Please look at it first."; exit 1; }
+    cp -a "$state/templates" "$backup" || { rm -rf "$backup"; echo "Copying the fingerprints failed."; exit 1; }
+    copied=yes
+fi
 
 if [ "$1" = open ]; then
     echo "Normal service stopped. Starting the Rust service; press Ctrl+C to end the test."

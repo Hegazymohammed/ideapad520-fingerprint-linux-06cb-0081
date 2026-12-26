@@ -18,15 +18,7 @@ lsusb -d 06cb:0081
 
 ## Install
 
-```bash
-git clone https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081.git && cd ideapad520-fingerprint-linux-06cb-0081
-sudo sh install.sh        # libraries, driver in /opt/fp0081, pairs the sensor, starts the bridge
-fprintd-enroll -f right-index-finger
-fprintd-verify            # should say verify-match
-sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, resume from suspend
-```
-
-### Easiest on Debian 13: the ready packages (version 1.2.0)
+### Recommended, for Debian 13: the ready packages (version 1.3.0)
 
 For 64-bit Intel and AMD computers. No Rust and no building needed:
 
@@ -50,9 +42,20 @@ also need `sudo apt install libpam-fprintd`.
 New versions arrive with the normal system updates. The packages are new:
 they work on the author's laptop, where the sensor was already paired. Pairing from the package is untested.
 
-### Build it yourself: the faster Rust service and the app
+### Build it yourself
 
-`install.sh` sets up the original Python service. After that works, you can switch to the rewrite in
+`install.sh` sets up the original Python service. It is kept as a reference and for pairing; for daily use
+take the Rust service, which can do much less if something in it goes wrong.
+
+```bash
+git clone https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081.git && cd ideapad520-fingerprint-linux-06cb-0081
+sudo sh install.sh        # libraries, driver in /opt/fp0081, pairs the sensor, starts the bridge
+fprintd-enroll -f right-index-finger
+fprintd-verify            # should say verify-match
+sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, resume from suspend
+```
+
+After that works, you can switch to the rewrite in
 Rust and add a window for your fingers. Rust itself comes from <https://rustup.rs>; Debian's
 own version (1.85) is too old, because the app needs 1.92 or newer:
 
@@ -66,7 +69,7 @@ sudo bash fp0081d/switch-to-rust.sh        # goes back to Python by itself if it
 bash fp0081-ui/install.sh                  # without sudo; then open "Fingerprints" from the app menu
 ```
 
-Back to Python at any time: `sudo bash fp0081d/switch-to-python.sh`. Details, updating and
+Back to Python at any time: `sudo bash fp0081d/switch-to-python.sh` (add your fingers again after that). Details, updating and
 troubleshooting: [docs/06-release.md](docs/06-release.md).
 
 | | Python | Rust |
@@ -75,7 +78,7 @@ troubleshooting: [docs/06-release.md](docs/06-release.md).
 | Sensor ready after a rest | about 3.7 s (calculated from logs) | about 0.6 s |
 | Decision after the first picture | at least 0.22 s | 0.05 to 0.3 s |
 | Can write to the sensor's flash | yes, for pairing | no, those commands are not in the program |
-| systemd limits | none | no capabilities, no internet, read-only system |
+| systemd limits | nearly the same as Rust | no capabilities, no internet, read-only system |
 
 **Fingerprints app** (GTK 4): add, test and delete fingers, and see a message when a program asks for
 your finger.
@@ -166,7 +169,9 @@ Windows driver. The recordings themselves are not published (they contain keys a
   as a convenience; keep a good password.
 - The socket `/run/fprintd-0081/sock` is root-only (0700). Anyone who can write to it can claim a
   scan, so do not loosen its permissions.
-- Templates (raw fingerprint images) are stored root-only in `/var/lib/fp0081/templates/`.
+- The Rust service stores no pictures, only the points that it compares, root-only in
+  `/var/lib/fp0081/templates/`. They are still private data: use disk encryption if the laptop may get
+  stolen. The Python service stores pictures there.
 - After a reboot, logging in with a finger cannot unlock the GNOME keyring (it is encrypted with
   your password); GNOME will ask for the password once.
 

@@ -3,12 +3,16 @@
 use std::fmt;
 
 use crate::error::Result;
-use crate::image::Image;
-use crate::opencv::RawPoints;
+use crate::image::{Image, CLEAN_HEIGHT, CLEAN_WIDTH};
+use crate::opencv::{RawPoints, LOOKS};
 
 /// A finger is accepted from this score on. Tuned together with the matcher settings in
 /// `cpp/matcher.cpp`; see section 7 of `docs/01-analysis.md` for how little data it is based on.
 pub const THRESHOLD: u32 = 25;
+/// The first bytes of a file with points.
+const FILE_START: &[u8] = b"fp0081 points 1\n";
+/// Real pictures have a few hundred.
+const MOST_POINTS: usize = 10_000;
 /// How many comparisons must reach `THRESHOLD` before a touch is accepted: one new picture against
 /// two enrolled ones, or two new pictures. A single lucky comparison is not enough.
 pub const NEEDED_HITS: u32 = 2;
@@ -26,6 +30,38 @@ impl fmt::Debug for Features {
 impl Features {
     pub fn of(image: &Image) -> Result<Self> {
         RawPoints::find(&image.clean()).map(Features)
+    }
+
+    /// The points as bytes, for a file. A picture of the finger cannot simply be read from them,
+    /// but they are still private data.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        let (places, looks) = self.0.numbers()?;
+        let mut bytes = FILE_START.to_vec();
+        bytes.extend(((places.len() / 2) as u32).to_le_bytes());
+        places.iter().for_each(|p| bytes.extend(p.to_le_bytes()));
+        bytes.extend(looks);
+        Ok(bytes)
+    }
+
+    /// The reverse of `to_bytes`. `None` if the bytes are damaged.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (count, rest) = bytes.strip_prefix(FILE_START)?.split_first_chunk::<4>()?;
+        let count = usize::try_from(u32::from_le_bytes(*count)).ok()?;
+        if count > MOST_POINTS || rest.len() != count * (8 + LOOKS) {
+            return None;
+        }
+        let (places, looks) = rest.split_at(count * 8);
+        let places: Vec<f32> = places
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        let limit = CLEAN_WIDTH.max(CLEAN_HEIGHT) as f32;
+        if !places.iter().all(|p| (0.0..=limit).contains(p)) {
+            return None;
+        }
+        RawPoints::restore(&places, looks).ok().map(Features)
     }
 
     /// How many points agree between this touch and one enrolled picture.
@@ -71,6 +107,44 @@ mod tests {
         ] {
             let score = features(1, shift, turn).score(&enrolled).unwrap();
             assert_eq!(score, python, "shift {shift:?} turn {turn}");
+        }
+    }
+
+    #[test]
+    fn saved_points_give_the_same_scores() {
+        let enrolled = features(1, (0.0, 0.0), 0.0);
+        let bytes = enrolled.to_bytes().unwrap();
+        let loaded = Features::from_bytes(&bytes).unwrap();
+        assert!(loaded.to_bytes().unwrap() == bytes);
+        for (seed, shift) in [(1, 0.0), (1, 4.0), (1, 9.0), (2, 0.0), (3, 0.0)] {
+            let touch = features(seed, (shift, 1.0), 0.0);
+            assert_eq!(
+                touch.score(&loaded).unwrap(),
+                touch.score(&enrolled).unwrap()
+            );
+        }
+        let blank = Features::of(&Image::new(vec![90; WIDTH * HEIGHT]).unwrap()).unwrap();
+        let blank = Features::from_bytes(&blank.to_bytes().unwrap()).unwrap();
+        assert_eq!(blank.score(&enrolled).unwrap(), 0);
+    }
+
+    #[test]
+    fn damaged_points_are_refused() {
+        let good = features(1, (0.0, 0.0), 0.0).to_bytes().unwrap();
+        for length in 0..good.len() {
+            assert!(Features::from_bytes(&good[..length]).is_none());
+        }
+        let place = FILE_START.len() + 4;
+        for (at, bytes) in [
+            (0, *b"xp00"),
+            (FILE_START.len(), u32::MAX.to_le_bytes()),
+            (place, f32::NAN.to_le_bytes()),
+            (place, f32::INFINITY.to_le_bytes()),
+            (place, (-1.0f32).to_le_bytes()),
+        ] {
+            let mut bad = good.clone();
+            bad[at..at + 4].copy_from_slice(&bytes);
+            assert!(Features::from_bytes(&bad).is_none(), "{at} {bytes:?}");
         }
     }
 

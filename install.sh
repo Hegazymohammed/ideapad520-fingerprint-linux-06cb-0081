@@ -61,6 +61,37 @@ ExecStart=/usr/bin/python3 -I $DST/tools/fp0081_bridge.py --socket /run/fprintd-
 Restart=on-failure
 RestartSec=3
 UMask=0077
+# The same limits as for the Rust service (fp0081d.service).
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fp0081 /var/log/fp0081
+ProtectHome=true
+PrivateTmp=true
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+LimitCORE=0
+InaccessiblePaths=-/etc/shadow -/etc/shadow- -/etc/gshadow -/etc/gshadow- -/etc/ssh -/etc/NetworkManager
+InaccessiblePaths=-/etc/ssl/private -/var/backups -/boot -/srv -/mnt -/media
+KeyringMode=private
 
 [Install]
 WantedBy=multi-user.target

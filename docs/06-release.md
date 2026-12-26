@@ -9,7 +9,7 @@ For Debian 13 with GNOME 48. Other systems are not tested.
 | Rust service `fp0081d` | `/usr/local/libexec/fp0081d`, `/etc/systemd/system/fp0081d.service` | root, with few rights |
 | Python service `fp0081-bridge` | `/opt/fp0081`, `/etc/systemd/system/fp0081-bridge.service` | root |
 | Fingerprints app `fp0081-ui` | `~/.local/bin`, app menu entry, icon, autostart entry | your user |
-| Enrolled pictures | `/var/lib/fp0081/templates` (root only), used by both services | |
+| Enrolled fingers | `/var/lib/fp0081/templates` (root only). Rust saves points; Python saves pictures | |
 
 Only one of the two services runs at a time. Install the Python version first: it pairs the sensor and
 connects fprintd. The Rust version never writes to the sensor's flash, so it cannot do the pairing.
@@ -39,7 +39,8 @@ bash fp0081-ui/install.sh                 # the app, also for updates
 ```
 
 `switch-to-rust.sh` waits until the sensor works. If it does not, it starts Python again. None of these
-commands changes PAM (login) settings, and the password always works. Enrolled fingers are shared.
+commands changes PAM (login) settings, and the password always works. Going to Rust keeps the
+enrolled fingers. Going back to Python does not: the Rust service replaces the pictures that Python needs.
 
 ## Debian packages
 

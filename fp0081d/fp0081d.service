@@ -34,7 +34,18 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
+# It still has the user id of root, so hide the files of root that it never needs. Of /etc it sees
+# only what the program loader needs, so no passwords, keys or Wi-Fi settings.
+TemporaryFileSystem=/etc:ro
+BindReadOnlyPaths=-/etc/ld.so.cache -/etc/alternatives -/etc/localtime
+InaccessiblePaths=-/boot -/srv -/opt -/mnt -/media
+InaccessiblePaths=-/var/backups -/var/cache -/var/log -/var/mail -/var/spool
+# Programs and libraries can only be loaded from /usr, which it cannot change.
+NoExecPaths=/ /tmp /var/tmp /dev/shm
+ExecPaths=/usr
+KeyringMode=private
 # D-Bus and fprintd use AF_UNIX, the USB library uses AF_NETLINK. No internet.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 IPAddressDeny=any

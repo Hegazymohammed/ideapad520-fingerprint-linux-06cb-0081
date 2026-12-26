@@ -62,6 +62,9 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
                         needs_restart = false;
                         // switch-to-rust.sh waits for this line.
                         eprintln!("sensor works, waiting for requests");
+                        if let Err(e) = self.templates.replace_pictures() {
+                            eprintln!("the old pictures stay for now: {e}");
+                        }
                         continue;
                     }
                     Err(e) => Err(e),
@@ -173,7 +176,7 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
                     let found = id.map(|id| (id.to_owned(), score));
                     if found.is_none() {
                         // Later pictures are better, because the finger has settled.
-                        best_unknown = Some((image, features));
+                        best_unknown = Some(features);
                     }
                     Ok(found)
                 });
@@ -201,11 +204,11 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
             return Ok(Touch::Nothing);
         }
         match best_unknown {
-            Some((image, features)) => {
+            Some(features) => {
                 eprintln!(
                     "finger not recognised, scores {scores:?}, needed {THRESHOLD} in {NEEDED_HITS} comparisons"
                 );
-                Ok(Touch::Unknown(self.templates.remember(image, features)?))
+                Ok(Touch::Unknown(self.templates.remember(features)?))
             }
             None => {
                 eprintln!("the pictures are too weak, asking for another touch");

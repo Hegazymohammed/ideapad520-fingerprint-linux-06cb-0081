@@ -88,6 +88,48 @@ Features *fp_features_new(const uint8_t *pixels, int width, int height) noexcept
     }
 }
 
+int fp_features_count(const Features *features) noexcept {
+    return static_cast<int>(features->points.size());
+}
+
+// Copies `count` points: x and y of each into `places`, and 128 numbers of each into `looks`.
+// SIFT's numbers are whole and from 0 to 255, so a byte holds them exactly.
+int fp_features_copy(const Features *features, int count, float *places, uint8_t *looks) noexcept {
+    const cv::Mat &from = features->descriptors;
+    if (count != static_cast<int>(features->points.size()) || count != from.rows)
+        return -1;
+    if (count > 0 && (from.cols != 128 || from.type() != CV_32F))
+        return -1;
+    for (int i = 0; i < count; i++) {
+        places[2 * i] = features->points[i].x;
+        places[2 * i + 1] = features->points[i].y;
+        for (int k = 0; k < 128; k++) {
+            const float value = from.at<float>(i, k);
+            const auto byte = static_cast<uint8_t>(value >= 0 && value <= 255 ? value : 0);
+            if (static_cast<float>(byte) != value)
+                return -1;
+            looks[128 * i + k] = byte;
+        }
+    }
+    return 0;
+}
+
+// The reverse of fp_features_copy. Returns null on error.
+Features *fp_features_restore(int count, const float *places, const uint8_t *looks) noexcept {
+    try {
+        auto features = std::make_unique<Features>();
+        for (int i = 0; i < count; i++)
+            features->points.emplace_back(places[2 * i], places[2 * i + 1]);
+        features->descriptors.create(count, 128, CV_32F);
+        for (int i = 0; i < count; i++)
+            for (int k = 0; k < 128; k++)
+                features->descriptors.at<float>(i, k) = looks[128 * i + k];
+        return features.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
 void fp_features_free(Features *features) noexcept { delete features; }
 
 // Returns the score, or -1 on error.
