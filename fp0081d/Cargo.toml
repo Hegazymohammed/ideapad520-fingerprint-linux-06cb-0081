@@ -1,0 +1,32 @@
+[package]
+name = "fp0081d"
+version = "0.1.0"
+edition = "2021"
+authors = ["Hegazymohammed"]
+license = "MIT"
+repository = "https://github.com/Hegazymohammed/synaptics-06cb-0081-linux"
+description = "Fingerprint service for the Synaptics 06cb:0081 sensor"
+
+[dependencies]
+# "vendored" builds libusb from source, so no extra Debian package is needed.
+rusb = { version = "0.9", features = ["vendored"] }
+
+# Encryption building blocks. The sensor's protocol is not standard TLS, so no TLS library fits.
+aes = { version = "0.8", features = ["zeroize"] }
+cbc = "0.1"
+hmac = "0.12"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+sha2 = "0.10"
+zeroize = "1"
+# D-Bus, to hear when fprintd wants a finger.
+zbus = "5"
+# Ctrl+C and "systemctl stop", without unsafe code.
+signal-hook = "0.3"
+serde = "1"
+
+[build-dependencies]
+cc = "1"
+
+[lints.rust]
+# Allowed in one place only: src/opencv.rs, which calls the C++ code.
+unsafe_code = "deny"

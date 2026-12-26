@@ -1,0 +1,45 @@
+[Unit]
+Description=Fingerprint service for the Synaptics 06cb:0081 (Rust)
+After=dbus.service
+# Only one program may use the sensor. This is the Python version.
+Conflicts=fp0081-bridge.service
+
+[Service]
+ExecStart=/usr/local/libexec/fp0081d run
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# The program runs as root, because the pairing key needs the laptop's serial number. So take
+# away everything else that root could do.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fp0081
+ProtectHome=true
+PrivateTmp=true
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# D-Bus and fprintd use AF_UNIX, the USB library uses AF_NETLINK. No internet.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+# No fingerprint data in crash files.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

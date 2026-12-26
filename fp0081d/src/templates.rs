@@ -1,0 +1,407 @@
+//! The enrolled fingerprints, and the touches that may become one.
+//!
+//! fprintd cannot store our pictures. It only stores a short name ("id") for each finger, and we
+//! keep the pictures that belong to that id: `<folder>/fp0081-<16 hex digits>/00.raw` and so on,
+//! the same as the Python version, so existing fingerprints keep working.
+//!
+//! We are never told whether fprintd is enrolling or checking a finger. So an unknown touch gets
+//! a new id and becomes a *candidate*. Candidates stay in memory only. When an enrollment is
+//! finished, its id appears in fprintd's files, and only then are the pictures saved. A candidate
+//! can never open a login, because fprintd does not know its id.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use p256::elliptic_curve::rand_core::{OsRng, RngCore};
+
+use crate::error::{Error, Result};
+use crate::image::{Image, HEIGHT, WIDTH};
+use crate::matcher::{Features, THRESHOLD};
+
+const PREFIX: &str = "fp0081-";
+const ID_DIGITS: usize = 16;
+/// A candidate without a new touch for this long is forgotten.
+const CANDIDATE_LIFE: Duration = Duration::from_secs(180);
+const CANDIDATE_PICTURES: usize = 8;
+/// fprintd's files are at `<user>/<driver>/<device>/<finger>`.
+const FPRINTD_DEPTH: usize = 6;
+
+/// One picture and what the matcher needs from it.
+struct Picture {
+    image: Image,
+    features: Features,
+}
+
+struct Candidate {
+    pictures: Vec<Picture>,
+    last_touch: Instant,
+}
+
+pub struct Templates {
+    folder: PathBuf,
+    /// Where fprintd keeps its own files. We only read there.
+    fprintd_folder: PathBuf,
+    enrolled: BTreeMap<String, Vec<Features>>,
+    candidates: BTreeMap<String, Candidate>,
+}
+
+impl Templates {
+    pub fn open(folder: &Path, fprintd_folder: &Path) -> Result<Self> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .map_err(failed("creating the template folder"))?;
+        let mut templates = Templates {
+            folder: folder.to_owned(),
+            fprintd_folder: fprintd_folder.to_owned(),
+            enrolled: BTreeMap::new(),
+            candidates: BTreeMap::new(),
+        };
+        templates.refresh()?;
+        Ok(templates)
+    }
+
+    /// Number of enrolled fingers.
+    pub fn enrolled(&self) -> usize {
+        self.enrolled.len()
+    }
+
+    /// Compares with fprintd's files: saves finished enrollments, deletes the pictures of deleted
+    /// fingerprints, forgets old candidates.
+    pub fn refresh(&mut self) -> Result<()> {
+        // If this fails we stop here: "cannot read" must never look like "all were deleted".
+        let mut known = BTreeSet::new();
+        find_ids(&self.fprintd_folder, FPRINTD_DEPTH, &mut known)?;
+
+        for id in &known {
+            if let Some(candidate) = self.candidates.remove(id) {
+                if let Err(e) = self.save(id, &candidate.pictures) {
+                    // Keep it, so that the next refresh tries again.
+                    self.candidates.insert(id.clone(), candidate);
+                    return Err(e);
+                }
+                let features = candidate.pictures.into_iter().map(|p| p.features);
+                self.enrolled.insert(id.clone(), features.collect());
+            }
+        }
+
+        let entries = fs::read_dir(&self.folder).map_err(failed("reading the template folder"))?;
+        for entry in entries {
+            let entry = entry.map_err(failed("reading the template folder"))?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|n| n.starts_with(PREFIX)) else {
+                continue; // not ours
+            };
+            if !known.contains(name) {
+                fs::remove_dir_all(entry.path()).map_err(failed("deleting a template"))?;
+            } else if !self.enrolled.contains_key(name) {
+                self.enrolled.insert(name.to_owned(), load(&entry.path())?);
+            }
+        }
+        self.enrolled.retain(|id, _| known.contains(id));
+        self.candidates
+            .retain(|_, c| c.last_touch.elapsed() < CANDIDATE_LIFE);
+        Ok(())
+    }
+
+    /// The enrolled finger that fits, if any, and the best score, also if it was too low.
+    pub fn find(&self, touch: &Features) -> Result<(Option<&str>, u32)> {
+        let mut best = (None, 0);
+        for (id, pictures) in &self.enrolled {
+            let score = touch.best_score(pictures)?;
+            if score > best.1 {
+                best = ((score >= THRESHOLD).then_some(id.as_str()), score);
+            }
+        }
+        Ok(best)
+    }
+
+    /// Remembers a touch that fits no enrolled finger, and returns its id: the same id as before
+    /// if it is the same finger again, as fprintd needs during enrollment.
+    pub fn remember(&mut self, image: Image, features: Features) -> Result<String> {
+        self.candidates
+            .retain(|_, c| c.last_touch.elapsed() < CANDIDATE_LIFE);
+        let mut best = None;
+        let mut best_score = THRESHOLD - 1;
+        for (id, candidate) in &self.candidates {
+            let score = features.best_score(candidate.pictures.iter().map(|p| &p.features))?;
+            if score > best_score {
+                (best, best_score) = (Some(id.clone()), score);
+            }
+        }
+        let id = best.unwrap_or_else(new_id);
+        let candidate = self.candidates.entry(id.clone()).or_insert(Candidate {
+            pictures: Vec::new(),
+            last_touch: Instant::now(),
+        });
+        candidate.last_touch = Instant::now();
+        if candidate.pictures.len() < CANDIDATE_PICTURES {
+            candidate.pictures.push(Picture { image, features });
+        }
+        Ok(id)
+    }
+
+    /// Writes to a temporary folder first and then renames it, so that a crash or power cut never
+    /// leaves half a fingerprint behind.
+    fn save(&self, id: &str, pictures: &[Picture]) -> Result<()> {
+        let temporary = self.folder.join("new");
+        match fs::remove_dir_all(&temporary) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(failed("saving a template")(e));
+            }
+            _ => {}
+        }
+        let write = || -> std::io::Result<()> {
+            DirBuilder::new().mode(0o700).create(&temporary)?;
+            for (n, picture) in pictures.iter().enumerate() {
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(temporary.join(format!("{n:02}.raw")))?;
+                file.write_all(picture.image.pixels())?;
+                file.sync_all()?;
+            }
+            fs::rename(&temporary, self.folder.join(id))?;
+            fs::File::open(&self.folder)?.sync_all()
+        };
+        write().map_err(failed("saving a template"))
+    }
+}
+
+fn failed(what: &'static str) -> impl Fn(std::io::Error) -> Error {
+    move |e| Error::File(what, e.kind())
+}
+
+fn new_id() -> String {
+    format!("{PREFIX}{:016x}", OsRng.next_u64())
+}
+
+/// Reads the pictures of one enrolled finger.
+fn load(folder: &Path) -> Result<Vec<Features>> {
+    let reading = "reading a template";
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder).map_err(failed(reading))? {
+        let path = entry.map_err(failed(reading))?.path();
+        if path.extension().is_some_and(|e| e == "raw") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    let mut features = Vec::new();
+    for file in files {
+        let pixels = fs::read(file).map_err(failed(reading))?;
+        // A damaged picture is skipped, so that the others of this finger still work.
+        if pixels.len() == WIDTH * HEIGHT {
+            features.push(Features::of(&Image::new(pixels)?)?);
+        }
+    }
+    Ok(features)
+}
+
+/// Collects every id that appears in fprintd's files.
+fn find_ids(folder: &Path, depth: usize, ids: &mut BTreeSet<String>) -> Result<()> {
+    let reading = "reading fprintd's folder";
+    for entry in fs::read_dir(folder).map_err(failed(reading))? {
+        let entry = entry.map_err(failed(reading))?;
+        let kind = entry.file_type().map_err(failed(reading))?; // does not follow links
+        if kind.is_dir() && depth > 0 {
+            find_ids(&entry.path(), depth - 1, ids)?;
+        } else if kind.is_file() {
+            let content = fs::read(entry.path()).map_err(failed(reading))?;
+            for part in content.windows(PREFIX.len() + ID_DIGITS) {
+                let digits = part.strip_prefix(PREFIX.as_bytes());
+                if digits.is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit)) {
+                    ids.insert(String::from_utf8_lossy(part).into_owned());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::synthetic::picture;
+
+    /// Two empty folders that are deleted at the end of the test.
+    pub struct Folders(pub PathBuf);
+
+    impl Folders {
+        pub fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("fp0081d-test-{:016x}", OsRng.next_u64()));
+            fs::create_dir_all(path.join("fprint/user/virtual_device/0")).unwrap();
+            Folders(path)
+        }
+        fn ours(&self) -> PathBuf {
+            self.0.join("templates")
+        }
+        pub fn open(&self) -> Templates {
+            Templates::open(&self.ours(), &self.0.join("fprint")).unwrap()
+        }
+        fn fprintd_file(&self) -> PathBuf {
+            self.0.join("fprint/user/virtual_device/0/7")
+        }
+        /// What fprintd does at the end of an enrollment.
+        pub fn fprintd_saves(&self, id: &str) {
+            fs::write(self.fprintd_file(), format!("FP3\0binary\u{1}{id}\0more")).unwrap();
+        }
+        pub fn saved(&self) -> Vec<String> {
+            let mut all: Vec<_> = fs::read_dir(self.ours())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            all.sort();
+            all
+        }
+    }
+
+    impl Drop for Folders {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn touch(finger: u32, shift: f64) -> (Image, Features) {
+        let image = picture(finger, (shift, -shift), 0.0);
+        let features = Features::of(&image).unwrap();
+        (image, features)
+    }
+
+    fn remember(t: &mut Templates, finger: u32, shift: f64) -> String {
+        let (image, features) = touch(finger, shift);
+        t.remember(image, features).unwrap()
+    }
+
+    fn find(t: &Templates, finger: u32, shift: f64) -> Option<String> {
+        t.find(&touch(finger, shift).1)
+            .unwrap()
+            .0
+            .map(str::to_owned)
+    }
+
+    #[test]
+    fn a_finger_can_be_enrolled_found_and_deleted() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        assert_eq!(remember(&mut t, 1, 3.0), id, "same finger, same id");
+        assert_ne!(remember(&mut t, 2, 0.0), id, "other finger, other id");
+
+        // Until fprintd has stored the id, nothing matches and nothing is on disk.
+        t.refresh().unwrap();
+        assert_eq!(find(&t, 1, 1.0), None);
+        assert!(folders.saved().is_empty());
+
+        folders.fprintd_saves(&id);
+        t.refresh().unwrap();
+        assert_eq!(
+            folders.saved(),
+            std::slice::from_ref(&id),
+            "only the enrolled finger is saved"
+        );
+        assert_eq!(find(&t, 1, 1.0), Some(id.clone()));
+        assert_eq!(find(&t, 2, 1.0), None);
+
+        // Also after a restart of the service.
+        let mut t = folders.open();
+        assert_eq!(find(&t, 1, 1.0), Some(id));
+
+        fs::remove_file(folders.fprintd_file()).unwrap();
+        t.refresh().unwrap();
+        assert!(folders.saved().is_empty());
+        assert_eq!(find(&t, 1, 1.0), None);
+    }
+
+    #[test]
+    fn unreadable_fprintd_folder_deletes_nothing() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        folders.fprintd_saves(&id);
+        t.refresh().unwrap();
+        fs::rename(folders.0.join("fprint"), folders.0.join("gone")).unwrap();
+        assert!(matches!(t.refresh(), Err(Error::File(..))));
+        assert_eq!(folders.saved(), std::slice::from_ref(&id));
+        assert_eq!(find(&t, 1, 1.0), Some(id));
+    }
+
+    #[test]
+    fn only_the_owner_can_read_saved_pictures() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        folders.fprintd_saves(&id);
+        t.refresh().unwrap();
+        let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(folders.ours()), 0o700);
+        assert_eq!(mode(folders.ours().join(&id)), 0o700);
+        assert_eq!(mode(folders.ours().join(&id).join("00.raw")), 0o600);
+    }
+
+    #[test]
+    fn old_candidates_are_forgotten() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        t.candidates.get_mut(&id).unwrap().last_touch -= CANDIDATE_LIFE;
+        assert_ne!(remember(&mut t, 1, 0.0), id);
+        assert_eq!(t.candidates.len(), 1);
+    }
+
+    #[test]
+    fn a_candidate_keeps_at_most_eight_pictures() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        for n in 0..10 {
+            assert_eq!(remember(&mut t, 1, f64::from(n) * 0.5), id);
+        }
+        assert_eq!(t.candidates[&id].pictures.len(), CANDIDATE_PICTURES);
+    }
+
+    #[test]
+    fn damaged_pictures_and_foreign_files_are_ignored() {
+        let folders = Folders::new();
+        let mut t = folders.open();
+        let id = remember(&mut t, 1, 0.0);
+        folders.fprintd_saves(&id);
+        t.refresh().unwrap();
+        fs::write(folders.ours().join(&id).join("01.raw"), "short").unwrap();
+        fs::write(folders.ours().join("notes.txt"), "keep me").unwrap();
+        let t = folders.open();
+        assert_eq!(find(&t, 1, 1.0), Some(id.clone()));
+        assert_eq!(folders.saved(), [id, "notes.txt".to_owned()]);
+    }
+
+    /// Developer check with fingers enrolled by the Python version. FP0081_STATE is a *copy* of
+    /// its folders (`templates`, `fprint`) with raw pictures of touches in `probes`. Prints only
+    /// scores, to compare with Python.
+    #[test]
+    #[ignore = "needs private pictures"]
+    fn fingers_enrolled_by_python() {
+        let state = PathBuf::from(std::env::var("FP0081_STATE").unwrap());
+        let t = Templates::open(&state.join("templates"), &state.join("fprint")).unwrap();
+        let mut probes: Vec<_> = fs::read_dir(state.join("probes"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        probes.sort();
+        let scores = probes.iter().map(|p| {
+            let touch = Features::of(&Image::new(fs::read(p).unwrap()).unwrap()).unwrap();
+            match t.find(&touch).unwrap() {
+                (Some(_), score) => score,
+                (None, _) => 0,
+            }
+        });
+        println!("CHECK {} {:?}", t.enrolled(), scores.collect::<Vec<_>>());
+    }
+}

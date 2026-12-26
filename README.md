@@ -26,6 +26,40 @@ fprintd-verify            # should say verify-match
 sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, resume from suspend
 ```
 
+### Optional: the faster Rust service and the app
+
+`install.sh` sets up the original Python service. After that works, you can switch to the rewrite in
+Rust and add a window for your fingers. Rust itself comes from <https://rustup.rs>; Debian's
+own version (1.85) is too old, because the app needs 1.92 or newer:
+
+```bash
+sudo apt install g++ pkg-config libopencv-features2d-dev libopencv-calib3d-dev libgtk-4-dev libadwaita-1-dev
+
+(cd fp0081d && cargo build --release)      # build as your normal user
+sudo bash fp0081d/switch-to-rust.sh        # goes back to Python by itself if it does not work
+
+(cd fp0081-ui && cargo build --release)
+bash fp0081-ui/install.sh                  # without sudo; then open "Fingerprints" from the app menu
+```
+
+Back to Python at any time: `sudo bash fp0081d/switch-to-python.sh`. Details, updating and
+troubleshooting: [docs/06-release.md](docs/06-release.md).
+
+| | Python | Rust |
+|---|---|---|
+| Memory | about 170 MB | about 35 MB |
+| Sensor ready after a rest | about 3.7 s (calculated from logs) | about 0.6 s |
+| Decision after the first picture | at least 0.22 s | 0.05 to 0.3 s |
+| Can write to the sensor's flash | yes, for pairing | no, those commands are not in the program |
+| systemd limits | none | no capabilities, no internet, read-only system |
+
+**Fingerprints app** (GTK 4): add, test and delete fingers, and see a message when a program asks for
+your finger.
+
+![Adding a finger in the Fingerprints app](docs/images/window.png)
+
+![Messages: touch the sensor, recognised, not recognised](docs/images/messages.png)
+
 Before running `settings.sh`, keep a root shell open (`sudo -i`) until you have checked that
 `sudo -k && sudo true` works. To remove everything: `sudo sh uninstall.sh`.
 
@@ -88,6 +122,9 @@ Windows driver. The recordings themselves are not published (they contain keys a
 | Path | What |
 |---|---|
 | `install.sh`, `settings.sh`, `uninstall.sh` | install / login settings / removal |
+| `fp0081d/` | the service rewritten in Rust, with its tests and switch scripts |
+| `fp0081-ui/` | the Fingerprints app (Rust, GTK 4) |
+| `docs/` | analysis, requirements, design, testing and release notes |
 | `tools/fp0081_bridge.py` | the bridge service between the sensor and fprintd |
 | `tools/lib0081.py` | sensor session and image capture |
 | `tools/matcher0081.py`, `tools/enhance0081.py` | image clean-up and the matcher |
@@ -112,7 +149,9 @@ Windows driver. The recordings themselves are not published (they contain keys a
 - `blobs_81/capture_cmd_13729.bin` was recorded on one sensor. If capture fails on yours, the
   capture command may contain per-sensor calibration; please open an issue with
   `journalctl -u fp0081-bridge`.
-- One enrolled finger per user has been tested.
+- Two enrolled fingers for one user have been tested with the Rust service, one with Python.
+- The Rust service is new. `sudo`, adding and deleting a finger work on the author's laptop. Lock screen,
+  suspend and login after a restart are not tested with it yet; see [docs/05-testing.md](docs/05-testing.md).
 - Touches are captured while fprintd waits for a finger; between requests the sensor is idle.
 
 ## Author

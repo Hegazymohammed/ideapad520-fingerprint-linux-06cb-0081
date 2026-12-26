@@ -35,7 +35,8 @@ cat > /usr/lib/systemd/system-sleep/fp0081-bridge <<'EOF'
 #!/bin/sh
 # Restart the 06cb:0081 fingerprint bridge after resume: the USB sensor may have reset during sleep.
 case "$1" in
-    post) systemctl restart fp0081-bridge.service ;;
+    # try-restart: do nothing if the Rust service (fp0081d) is used instead
+    post) systemctl try-restart fp0081-bridge.service ;;
 esac
 EOF
 chmod 0755 /usr/lib/systemd/system-sleep/fp0081-bridge

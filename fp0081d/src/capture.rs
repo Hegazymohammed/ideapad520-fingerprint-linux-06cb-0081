@@ -1,0 +1,231 @@
+//! Waits for a finger and takes pictures of it.
+
+use std::ops::ControlFlow;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use crate::command::Command;
+use crate::error::{Error, Result};
+use crate::frame::parse_frame;
+use crate::image::Image;
+use crate::reply::{check_status, status};
+use crate::sensor::Link;
+
+/// Pictures per touch, as the original driver takes them, about 70 ms apart.
+pub const FRAMES: usize = 4;
+/// Pause between two "is it ready?" questions.
+const POLL_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 10 });
+/// Size of a full part of a picture. The last part is shorter.
+const FULL_PART: usize = 4806;
+const PARTS: usize = 3;
+/// "The capture program is already loaded" (guessed from when it appears).
+const ALREADY_LOADED: u16 = 0x04aa;
+
+/// For `capture`: keeps waiting for this long.
+pub fn for_at_most(wait: Duration) -> impl Fn() -> bool {
+    let start = Instant::now();
+    move || start.elapsed() < wait
+}
+
+/// Loads the capture program. Needed once after every start of the sensor.
+pub fn load_program(link: &mut impl Link) -> Result<()> {
+    match status(&link.send(Command::CaptureProgram)?)? {
+        0 | ALREADY_LOADED => Ok(()),
+        other => Err(Error::Status(other)),
+    }
+}
+
+/// Waits for a finger as long as `keep_waiting` says so, and gives each picture to `on_image`, which can end the
+/// capture early. Returns the number of pictures: 0 means that no finger came.
+pub fn capture(
+    link: &mut impl Link,
+    keep_waiting: impl Fn() -> bool,
+    on_image: impl FnMut(Image) -> ControlFlow<()>,
+) -> Result<usize> {
+    check_status(&link.send(Command::StartCapture)?)?;
+    let result = take_images(link, keep_waiting, on_image);
+    // Always stop the sensor, also after an error. The first error is the interesting one.
+    let stopped = link.send(Command::StopCapture);
+    let count = result?;
+    check_status(&stopped?)?;
+    Ok(count)
+}
+
+fn take_images(
+    link: &mut impl Link,
+    keep_waiting: impl Fn() -> bool,
+    mut on_image: impl FnMut(Image) -> ControlFlow<()>,
+) -> Result<usize> {
+    let mut count = 0;
+    while count < FRAMES {
+        match status(&link.send(Command::PollFrame)?)? {
+            0 => {
+                count += 1;
+                if on_image(read_image(link)?).is_break() {
+                    break;
+                }
+            }
+            1 if !keep_waiting() => break,
+            1 => sleep(POLL_PAUSE),
+            other => return Err(Error::Status(other)),
+        }
+    }
+    Ok(count)
+}
+
+fn read_image(link: &mut impl Link) -> Result<Image> {
+    let mut parts = Vec::with_capacity(PARTS);
+    while parts.len() < PARTS {
+        let part = link.send(Command::ReadFrame)?;
+        let last = part.len() < FULL_PART;
+        parts.push(part);
+        if last {
+            break;
+        }
+    }
+    parse_frame(&parts) // also reports error statuses and missing rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::tests::replies;
+
+    /// A sensor that has a finger on it after `polls` questions.
+    struct Fake {
+        polls: usize,
+        parts: Vec<Vec<u8>>,
+        next: usize,
+        sent: Vec<Command>,
+    }
+
+    impl Link for Fake {
+        fn send(&mut self, command: Command) -> Result<Vec<u8>> {
+            self.sent.push(command);
+            Ok(match command {
+                Command::PollFrame if self.polls > 0 => {
+                    self.polls -= 1;
+                    vec![1, 0, 0, 0, 0, 0]
+                }
+                Command::ReadFrame => {
+                    self.next += 1;
+                    self.parts[(self.next - 1) % self.parts.len()].clone()
+                }
+                _ => vec![0, 0],
+            })
+        }
+    }
+
+    fn fake(polls: usize) -> Fake {
+        Fake {
+            polls,
+            parts: replies(),
+            next: 0,
+            sent: vec![],
+        }
+    }
+
+    #[test]
+    fn a_touch_gives_four_pictures() {
+        let (mut sensor, mut seen) = (fake(5), 0);
+        let count = capture(
+            &mut sensor,
+            || true,
+            |_| {
+                seen += 1;
+                ControlFlow::Continue(())
+            },
+        );
+        assert_eq!((count, seen), (Ok(4), 4));
+        assert_eq!(sensor.sent.len(), 1 + 5 + 4 * (1 + 3) + 1);
+        assert_eq!(sensor.sent.first(), Some(&Command::StartCapture));
+        assert_eq!(sensor.sent.last(), Some(&Command::StopCapture));
+    }
+
+    #[test]
+    fn it_can_stop_after_the_first_picture() {
+        let mut sensor = fake(0);
+        let count = capture(&mut sensor, || true, |_| ControlFlow::Break(()));
+        assert_eq!(count, Ok(1));
+        assert_eq!(sensor.sent.last(), Some(&Command::StopCapture));
+    }
+
+    #[test]
+    fn no_finger_gives_no_pictures() {
+        let mut sensor = fake(usize::MAX);
+        let count = capture(&mut sensor, for_at_most(Duration::from_millis(5)), |_| {
+            panic!("no finger")
+        });
+        assert_eq!(count, Ok(0));
+        assert_eq!(sensor.sent.last(), Some(&Command::StopCapture));
+    }
+
+    #[test]
+    fn the_sensor_is_stopped_after_an_error() {
+        let mut sensor = fake(0);
+        sensor.parts[1][0] = 5;
+        let result = capture(&mut sensor, || true, |_| ControlFlow::Continue(()));
+        assert_eq!(result, Err(Error::Status(5)));
+        assert_eq!(sensor.sent.last(), Some(&Command::StopCapture));
+    }
+
+    /// Plays back a private recording made with the Python version.
+    struct Recording(std::vec::IntoIter<(Vec<u8>, Vec<u8>)>);
+
+    impl Link for Recording {
+        fn send(&mut self, command: Command) -> Result<Vec<u8>> {
+            let (sent, reply) = self.0.next().ok_or(Error::DeviceLost)?;
+            assert!(
+                command.bytes() == sent,
+                "{command:?} is not what Python sent here"
+            );
+            Ok(reply)
+        }
+    }
+
+    /// Developer check: FP0081_LOG is a log of the Python version. Every complete capture in it
+    /// must need the same commands. Prints a checksum of all pictures, to compare with Python.
+    #[test]
+    #[ignore = "needs a private recording"]
+    fn recorded_captures() {
+        use sha2::{Digest, Sha256};
+        let log = std::fs::read_to_string(std::env::var("FP0081_LOG").unwrap()).unwrap();
+        let hex = |marker| {
+            log.lines()
+                .filter_map(move |l| l.split_once(marker))
+                .map(|(_, hex)| crate::pairing::tests::from_hex(hex.trim()))
+        };
+        let exchanges: Vec<_> = hex(">tls> 17: ").zip(hex("<tls< 17: ")).collect();
+        let captures = exchanges
+            .iter()
+            .filter(|(sent, _)| sent == Command::StartCapture.bytes())
+            .count();
+        let mut sensor = Recording(exchanges.into_iter());
+        load_program(&mut sensor).unwrap();
+        let (mut hash, mut images) = (Sha256::new(), 0);
+        for _ in 0..captures {
+            // Python ended some captures early, because of a short time limit. Those are skipped.
+            let polls = sensor.0.as_slice()[1..]
+                .iter()
+                .take_while(|(sent, _)| sent[0] == 0x78);
+            let ready = polls
+                .clone()
+                .filter(|(sent, reply)| sent == Command::PollFrame.bytes() && reply[0] == 0)
+                .count();
+            if ready != FRAMES {
+                sensor.0.nth(polls.count() + 1);
+                continue;
+            }
+            images += capture(
+                &mut sensor,
+                || true,
+                |image| {
+                    hash.update(image.pixels());
+                    ControlFlow::Continue(())
+                },
+            )
+            .unwrap();
+        }
+        println!("CHECK {images} {:x}", hash.finalize());
+    }
+}

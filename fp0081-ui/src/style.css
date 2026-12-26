@@ -1,0 +1,23 @@
+.finger {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border-radius: 14px;
+    background: color-mix(in srgb, currentColor 14%, var(--window-bg-color));
+    border: 1px solid color-mix(in srgb, currentColor 30%, var(--window-bg-color));
+}
+.finger:hover {
+    background: color-mix(in srgb, var(--accent-bg-color) 45%, var(--window-bg-color));
+}
+.finger.added {
+    background: var(--success-bg-color);
+    border-color: var(--success-bg-color);
+}
+.finger.active {
+    background: var(--accent-bg-color);
+    border-color: var(--accent-bg-color);
+}
+.palm {
+    border-radius: 22px;
+    background: color-mix(in srgb, currentColor 14%, var(--window-bg-color));
+}

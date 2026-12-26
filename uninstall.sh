@@ -14,7 +14,9 @@ F=/etc/pam.d/gdm-fingerprint
 
 echo "== services"
 systemctl disable --now fp0081-bridge.service 2>/dev/null || true
-rm -f /etc/systemd/system/fp0081-bridge.service
+systemctl disable --now fp0081d.service 2>/dev/null || true
+rm -f /etc/systemd/system/fp0081-bridge.service /etc/systemd/system/fp0081d.service
+rm -f /usr/local/libexec/fp0081d
 rm -f /etc/systemd/system/fprintd.service.d/fp0081.conf
 rmdir /etc/systemd/system/fprintd.service.d 2>/dev/null || true
 rm -f /usr/lib/systemd/system-sleep/fp0081-bridge

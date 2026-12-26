@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Fingerprints
+Comment=Add, test and delete fingers for login
+Exec=@PROGRAM@
+Icon=org.fp0081.Fingerprints
+Categories=Settings;GTK;
+Keywords=finger;fingerprint;login;password;sensor;
+StartupNotify=true
