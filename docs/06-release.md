@@ -68,6 +68,33 @@ update. Run `cargo build` afterwards, so that `Cargo.lock` has the same version.
 
 The packages cannot be part of Debian itself, because the recorded sensor commands have no free license.
 
+## Package source (for Synaptic and updates)
+
+`packaging/publish-apt.sh` puts the files of `packages/` into a signed package source on the `gh-pages`
+branch. GitHub Pages serves it.
+
+Once:
+
+1. Create the signing key. It asks for a password; choose a strong one:
+
+   ```bash
+   gpg --quick-generate-key "fp0081 packages (Hegazymohammed) <78029940+Hegazymohammed@users.noreply.github.com>" ed25519 sign never
+   ```
+
+2. Keep a backup of it on a USB stick, never in this repository:
+   `gpg --export-secret-keys --armor "fp0081 packages" > fp0081-secret-key.asc`
+3. Run `bash packaging/publish-apt.sh`.
+4. On GitHub: Settings > Pages > Deploy from a branch > `gh-pages`, folder `/ (root)`, Save.
+
+For every new version: raise the version in both `Cargo.toml` files, run `bash packaging/build-deb.sh`,
+replace the files in `packages/`, run `(cd packages && sha256sum *.deb > SHA256SUMS)`, commit, push, and
+run `publish-apt.sh` again.
+
+- Whoever has the key and its password can send updates to everybody who added the source.
+- Without the old key, all users must add the source again.
+- Renaming the repository changes the address, and GitHub Pages does not redirect the old one. Users
+  would get no more updates.
+
 ## Remove
 
 ```bash
