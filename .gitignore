@@ -9,3 +9,5 @@ recording-*
 *.pgm
 *.raw
 *.log
+/packaging/out/
+/packaging/target/

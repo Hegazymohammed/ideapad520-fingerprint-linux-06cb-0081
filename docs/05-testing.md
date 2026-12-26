@@ -56,3 +56,12 @@ shown, install and remove.
 
 Not tested yet: polkit's password question and that messages stay hidden on the lock screen. The app has
 been installed on the author's laptop, but its results with the real sensor are not recorded yet.
+
+## Debian packages 1.1.0
+
+Tested in an isolated system with the real `dpkg` and stand-ins for systemd, the sensor and the pairing
+tools: install, setup (no sensor, sensor error, pairing refused, pairing accepted, service fails), update
+from an older version, replacing a hand-made installation, remove and purge. `apt` finds all needed
+packages on Debian 13.
+
+Not tested yet: the packages on a real laptop, and pairing with the packaged tools.

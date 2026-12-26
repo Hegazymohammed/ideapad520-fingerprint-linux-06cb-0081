@@ -1,0 +1,22 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Source: https://github.com/Hegazymohammed/ideapad-fingerprint-linux-06cb-0081
+
+Files: *
+Copyright: 2026 Hegazymohammed
+License: MIT
+Comment: The programs contain Rust libraries from crates.io, listed with their versions in
+ Cargo.lock; they keep their own licenses. fp0081d also contains libusb (LGPL-2.1-or-later),
+ built from the source in the libusb1-sys crate.
+
+Files: python-validity-0081/*
+Copyright: 2020 uunicorn
+License: MIT
+
+Files: blobs_81/* fp0081d/blobs/* python-validity-0081/validitysensor/blobs_81.py
+Copyright: Synaptics Incorporated
+License: none
+ Sensor commands recorded from Lenovo's Windows driver, included for interoperability. They have
+ no free license, which is why this package cannot be part of Debian itself.
+
+License: MIT
+@MIT@

@@ -1,5 +1,7 @@
 //! Command line of fp0081d.
 //!   fp0081d info       reads the sensor's version and partitions
+//!   fp0081d check      tests whether the sensor is paired with this laptop (needs root); exit
+//!                      code 3 means that it must be paired first
 //!   fp0081d capture    takes pictures of one touch and says how good they are (needs root)
 //!   fp0081d run        the fingerprint service, until Ctrl+C or "systemctl stop" (needs root)
 
@@ -47,6 +49,14 @@ fn info() -> Result<()> {
     }
     flash.require_paired()?;
     println!("OK: the sensor answers and is paired.");
+    Ok(())
+}
+
+/// Opens the encrypted connection and restarts the sensor. Changes nothing.
+fn check() -> Result<()> {
+    let host = HostIdentity::read()?;
+    with_one_retry(RETRY_PAUSE, || Connection::open(&host))?.restart()?;
+    println!("OK: the sensor is paired with this laptop.");
     Ok(())
 }
 
@@ -140,10 +150,11 @@ fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let result = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["info"] => info(),
+        ["check"] => check(),
         ["capture"] => capture_test(),
         ["run"] => run(),
         _ => {
-            eprintln!("usage: fp0081d info | capture | run");
+            eprintln!("usage: fp0081d info | check | capture | run");
             return ExitCode::from(2);
         }
     };
@@ -154,7 +165,11 @@ fn main() -> ExitCode {
             if e == Error::Busy {
                 eprintln!("Stop the current service first: sudo systemctl stop fp0081-bridge");
             }
-            ExitCode::FAILURE
+            match e {
+                // packaging/fp0081-setup offers pairing only for this code.
+                Error::NotPaired | Error::OtherPairing => ExitCode::from(3),
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }

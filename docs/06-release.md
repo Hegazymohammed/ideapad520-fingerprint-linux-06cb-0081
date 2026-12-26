@@ -41,6 +41,33 @@ bash fp0081-ui/install.sh                 # the app, also for updates
 `switch-to-rust.sh` waits until the sensor works. If it does not, it starts Python again. None of these
 commands changes PAM (login) settings, and the password always works. Enrolled fingers are shared.
 
+## Debian packages
+
+`packages/` holds the ready packages. To build them again, for example after a change:
+
+```bash
+bash packaging/build-deb.sh               # writes to packaging/out, no sudo
+```
+
+The version comes from the two `Cargo.toml` files. Raise it for every release, or apt will not see an
+update. Run `cargo build` afterwards, so that `Cargo.lock` has the same version.
+
+| Package | Contents |
+|---|---|
+| `fp0081d` | the service, `fp0081-setup`, and the Python tools that are needed for pairing |
+| `fp0081-ui` | the Fingerprints app |
+
+- Installing never touches the sensor. `sudo fp0081-setup` does: it checks the pairing, asks before
+  pairing (you must type `PAIR`), connects fprintd and starts the service. If the service does not work,
+  it restores what ran before.
+- It replaces a service installed with `switch-to-rust.sh`. Enrolled fingers stay.
+- If the app was installed with `fp0081-ui/install.sh`, remove that copy first:
+  `bash fp0081-ui/install.sh remove`. Otherwise the old copy is used.
+- `sudo apt remove fp0081d fp0081-ui` keeps the enrolled pictures; `sudo apt purge fp0081d` deletes them,
+  unless the Python service is still installed.
+
+The packages cannot be part of Debian itself, because the recorded sensor commands have no free license.
+
 ## Remove
 
 ```bash

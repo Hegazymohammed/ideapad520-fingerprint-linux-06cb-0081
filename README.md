@@ -26,7 +26,25 @@ fprintd-verify            # should say verify-match
 sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, resume from suspend
 ```
 
-### Optional: the faster Rust service and the app
+### Easiest on Debian 13: the ready packages (version 1.1.0)
+
+For 64-bit Intel and AMD computers. No Rust and no building needed:
+
+```bash
+git clone https://github.com/Hegazymohammed/ideapad-fingerprint-linux-06cb-0081.git
+cd ideapad-fingerprint-linux-06cb-0081
+sudo apt install ./packages/fp0081d_1.1.0_amd64.deb ./packages/fp0081-ui_1.1.0_amd64.deb
+sudo fp0081-setup
+```
+
+`fp0081-setup` checks the sensor. If it must be paired, it asks first, because pairing erases the
+fingerprint setup of Windows. Then add a finger with the **Fingerprints** app. For login and `sudo` you
+also need `sudo apt install libpam-fprintd`.
+
+After that, Synaptic lists `fp0081d` and `fp0081-ui` and can remove them. The packages are new: they were
+tested in an isolated test system, but not yet on a real laptop, and pairing from the package is untested.
+
+### Build it yourself: the faster Rust service and the app
 
 `install.sh` sets up the original Python service. After that works, you can switch to the rewrite in
 Rust and add a window for your fingers. Rust itself comes from <https://rustup.rs>; Debian's
@@ -124,6 +142,8 @@ Windows driver. The recordings themselves are not published (they contain keys a
 | `install.sh`, `settings.sh`, `uninstall.sh` | install / login settings / removal |
 | `fp0081d/` | the service rewritten in Rust, with its tests and switch scripts |
 | `fp0081-ui/` | the Fingerprints app (Rust, GTK 4) |
+| `packages/` | ready Debian packages |
+| `packaging/` | builds the packages; contains `fp0081-setup` |
 | `docs/` | analysis, requirements, design, testing and release notes |
 | `tools/fp0081_bridge.py` | the bridge service between the sensor and fprintd |
 | `tools/lib0081.py` | sensor session and image capture |

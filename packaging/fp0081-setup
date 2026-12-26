@@ -1,0 +1,105 @@
+#!/bin/bash
+# Connects the fingerprint sensor 06cb:0081 with fprintd and starts the service.
+#   sudo fp0081-setup
+# If the sensor is not paired with this laptop yet, it asks before pairing. Pairing erases the
+# sensor's old pairing, for example that of Windows. Login (PAM) settings are not changed.
+[ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo fp0081-setup"; exit 1; }
+program=/usr/libexec/fp0081d
+tools=/usr/share/fp0081d/tools
+fprintd=/etc/systemd/system/fprintd.service.d/fp0081.conf
+# An older copy that was installed by hand; systemd would use it instead of the package.
+old=/etc/systemd/system/fp0081d.service
+aside=$old.before-package
+
+found=
+for device in /sys/bus/usb/devices/*; do
+    [ "$(cat "$device/idVendor" 2>/dev/null):$(cat "$device/idProduct" 2>/dev/null)" = 06cb:0081 ] && found=yes
+done
+[ -n "$found" ] || { echo "This laptop has no fingerprint sensor 06cb:0081. Nothing was changed."; exit 1; }
+
+# The services that run now, to start them again if something goes wrong.
+before=
+for service in fp0081d fp0081-bridge; do
+    systemctl is-active --quiet $service && before=$service
+done
+finished=
+new_conf=
+back() {
+    [ -n "$finished" ] && return
+    [ -e $aside ] && mv $aside $old
+    [ -n "$new_conf" ] && rm -f $fprintd
+    systemctl daemon-reload
+    [ -n "$new_conf" ] && systemctl try-restart fprintd 2>/dev/null
+    [ -n "$before" ] && systemctl start $before && echo "The earlier service ($before) is running again."
+}
+trap back EXIT
+trap 'exit 1' INT TERM HUP
+systemctl stop fp0081d fp0081-bridge 2>/dev/null
+
+echo "Checking the sensor..."
+$program check
+case $? in
+0) ;;
+3)
+    echo
+    echo "The sensor must be paired with this laptop first."
+    echo "  - This erases the pairing that is stored in the sensor now."
+    echo "  - If you also use Windows, its fingerprint login stops working until you set it up again there."
+    echo "  - Do not switch the laptop off while it runs (about 20 seconds)."
+    read -r -p 'Type PAIR to continue, or press Enter to stop: ' answer
+    [ "$answer" = PAIR ] || { echo "Stopped. The sensor was not changed."; exit 1; }
+    install -d -m 0700 /var/lib/fp0081 /var/lib/fp0081/pv /var/log/fp0081
+    export PYTHON_VALIDITY_DATA_DIR=/var/lib/fp0081/pv/ FP0081_LOGDIR=/var/log/fp0081 FP0081_DEBUG=0
+    python3 -B $tools/factory_reset_0081.py || { echo "The reset failed."; exit 1; }
+    sleep 5
+    python3 -B $tools/pair_0081.py || { echo "The pairing failed. Run this command again."; exit 1; }
+    sleep 3
+    $program check || exit 1
+    ;;
+*)
+    echo "The sensor does not work right now. It was not changed. Please try again, or restart the laptop."
+    exit 1
+    ;;
+esac
+
+if [ ! -e $fprintd ]; then
+    new_conf=yes
+    install -d -m 0755 "$(dirname $fprintd)"
+    cat > $fprintd <<'CONF' || exit 1
+# Written by fp0081-setup; removed together with the package.
+[Service]
+# libfprint's virtual device, fed by fp0081d. The folder is root-only (0700): whoever can write to
+# this socket can report a finger.
+Environment=FP_VIRTUAL_DEVICE=/run/fprintd-0081/sock
+Environment=FP_VIRTUAL_DEVICE_HOT_SECONDS=-1
+RuntimeDirectory=fprintd-0081
+RuntimeDirectoryMode=0700
+CONF
+fi
+if [ -e $old ] && grep -q /usr/local/libexec/fp0081d $old; then
+    mv $old $aside
+fi
+systemctl daemon-reload
+systemctl try-restart fprintd 2>/dev/null
+
+systemctl start fp0081d || exit 1
+run=$(systemctl show -p InvocationID --value fp0081d)
+works=
+for _ in {1..40}; do
+    journalctl -o cat _SYSTEMD_INVOCATION_ID="$run" 2>/dev/null | grep -q "sensor works" && works=yes && break
+    sleep 0.5
+done
+if [ -z "$works" ]; then
+    systemctl stop fp0081d
+    echo "The service does not work. Details: sudo journalctl -u fp0081d -b"
+    exit 1
+fi
+systemctl disable fp0081-bridge 2>/dev/null
+systemctl reenable fp0081d 2>/dev/null
+finished=yes
+[ -e $aside ] && rm -f $aside /usr/local/libexec/fp0081d
+echo
+echo "OK: the fingerprint service is running and starts with the laptop."
+echo "Add a finger with the Fingerprints app, or with: fprintd-enroll"
+dpkg-query -W -f '${Status}' libpam-fprintd 2>/dev/null | grep -q "ok installed" ||
+    echo "To log in with your finger, also install: libpam-fprintd"
