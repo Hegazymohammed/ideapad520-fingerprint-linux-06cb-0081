@@ -1,4 +1,4 @@
-# Fingerprint login on Linux for the ideapad-fingerprint-linux-06cb-0081
+# Fingerprint login on Linux for the ideapad520-fingerprint-linux-06cb-0081
 
 Fingerprint login, `sudo`, lock screen and unlock-after-suspend on Linux for the
 **Synaptics 06cb:0081** sensor (model *57K0 FM-3297-014*), found in laptops such as the
