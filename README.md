@@ -19,7 +19,7 @@ lsusb -d 06cb:0081
 ## Install
 
 ```bash
-git clone https://github.com/Hegazymohammed/synaptics-06cb-0081-linux.git && cd synaptics-06cb-0081-linux
+git clone https://github.com/Hegazymohammed/ideapad-fingerprint-linux-06cb-0081.git && cd ideapad-fingerprint-linux-06cb-0081
 sudo sh install.sh        # libraries, driver in /opt/fp0081, pairs the sensor, starts the bridge
 fprintd-enroll -f right-index-finger
 fprintd-verify            # should say verify-match
