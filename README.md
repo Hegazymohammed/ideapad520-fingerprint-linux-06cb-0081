@@ -31,17 +31,23 @@ sudo sh settings.sh       # turn on fingerprint login: 4 tries, lock screen, res
 For 64-bit Intel and AMD computers. No Rust and no building needed:
 
 ```bash
-git clone https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081.git
-cd ideapad520-fingerprint-linux-06cb-0081
-sudo apt install ./packages/fp0081d_1.1.0_amd64.deb ./packages/fp0081-ui_1.1.0_amd64.deb
+# add the package source once
+sudo wget -O /usr/share/keyrings/fp0081.gpg https://hegazymohammed.github.io/ideapad520-fingerprint-linux-06cb-0081/fp0081.gpg
+sudo wget -O /etc/apt/sources.list.d/fp0081.sources https://hegazymohammed.github.io/ideapad520-fingerprint-linux-06cb-0081/fp0081.sources
+sudo apt update
+
+sudo apt install fp0081d fp0081-ui      # or search for "fp0081" in Synaptic
 sudo fp0081-setup
 ```
+
+The packages are signed with the key `92E88D5374E3411290F27F0A81804954E1EDACE0`. Without the source, you can
+download the two files from [packages/](packages) and install them with `sudo apt install ./file.deb`.
 
 `fp0081-setup` checks the sensor. If it must be paired, it asks first, because pairing erases the
 fingerprint setup of Windows. Then add a finger with the **Fingerprints** app. For login and `sudo` you
 also need `sudo apt install libpam-fprintd`.
 
-After that, Synaptic lists `fp0081d` and `fp0081-ui` and can remove them. The packages are new:
+New versions arrive with the normal system updates. The packages are new:
 they work on the author's laptop, where the sensor was already paired. Pairing from the package is untested.
 
 ### Build it yourself: the faster Rust service and the app
