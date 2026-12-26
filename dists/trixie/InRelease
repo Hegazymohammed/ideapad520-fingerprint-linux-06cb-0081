@@ -5,17 +5,17 @@ Acquire-By-Hash: yes
 Architectures: amd64
 Codename: trixie
 Components: main
-Date: Sat, 26 Dec 2026 20:05:08 +0000
+Date: Sat, 26 Dec 2026 20:08:16 +0000
 Label: fp0081
 Origin: fp0081
 Suite: trixie
 SHA256:
- 0e642746734a555b2ee31890b7edd7fd26528a95bfa7df7deab4f52a6f8f860b             7386 main/binary-amd64/Packages
- b50a3ce659e46a36ef472651e1913efd4ec32fa60412c75d1ce6fcd280dea141             2027 main/binary-amd64/Packages.gz
+ 33752e5919b498537db6b9040cca9d1b4cb9c166e05b0c9bbd06aecd3564974d             9849 main/binary-amd64/Packages
+ 4b27a94668ff89e1cb12f157e6dd792186f05dc17d51f9515ed4545f3ae506cb             2418 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHQEARYKAB0WIQSS6I1TdONBEpDyfwqBgElU4e2s4AUCazAd9AAKCRCBgElU4e2s
-4J4FAPj5QN5GgkrmLMvSfIhs7nXx8hvxF3QfPx1syZXDoN1TAP9ySQdDU7vWQd+v
-iPb40jFbvwH6BczWFCumBqfASMVDDw==
-=7aXo
+iHUEARYKAB0WIQSS6I1TdONBEpDyfwqBgElU4e2s4AUCazAesAAKCRCBgElU4e2s
+4HVNAQDu6prM8D274QOqAz9ycH3r9x51CbKLw2mvjGMeiBYVfQD/X/hDQuDjlTT0
+ctVVM5Puz5fH2aa8M6BzxoME2dGi9gw=
+=5hlZ
 -----END PGP SIGNATURE-----
