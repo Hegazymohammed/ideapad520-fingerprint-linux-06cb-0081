@@ -39,14 +39,15 @@ Login (PAM) settings are not changed, and the password always works.
 |---|---|---|---|
 | 1 | `switch-to-rust.sh` | "OK: the Rust service is running" | yes |
 | 2 | `sudo -k; sudo echo "It works"`, login finger | It works | yes |
-| 3 | Lock the screen (Super+L), login finger | unlocks | |
-| 4 | Lock the screen, a finger that is not enrolled | stays locked | |
+| 3 | Lock the screen (Super+L), login finger | unlocks | yes |
+| 4 | Lock the screen, a finger that is not enrolled | stays locked | yes |
 | 5 | Lock the screen, password | unlocks | |
-| 6 | Suspend, wake up, login finger | unlocks | |
-| 7 | Restart, log in with the finger | desktop opens | |
+| 6 | Suspend, wake up, login finger | unlocks | yes |
+| 7 | Restart, log in with the finger | desktop opens | yes |
 | 8 | `switch-to-python.sh`, then test 2, then switch to Rust again | both work | |
 
-Rows without "yes" have not been tested yet.
+Tests 3, 4, 6 and 7 were done with the Debian package 1.1.0, as reported by the author. Rows without
+"yes" have not been recorded yet.
 
 ## Milestones 9 and 10: the Fingerprints app
 

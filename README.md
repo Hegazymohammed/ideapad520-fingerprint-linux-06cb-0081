@@ -170,8 +170,8 @@ Windows driver. The recordings themselves are not published (they contain keys a
   capture command may contain per-sensor calibration; please open an issue with
   `journalctl -u fp0081-bridge`.
 - Two enrolled fingers for one user have been tested with the Rust service, one with Python.
-- The Rust service is new. `sudo`, adding and deleting a finger work on the author's laptop. Lock screen,
-  suspend and login after a restart are not tested with it yet; see [docs/05-testing.md](docs/05-testing.md).
+- The Rust service is new. On the author's laptop `sudo`, the lock screen, unlocking after suspend, login
+  after a restart, and adding and deleting a finger work; see [docs/05-testing.md](docs/05-testing.md).
 - Touches are captured while fprintd waits for a finger; between requests the sensor is idle.
 
 ## Author
