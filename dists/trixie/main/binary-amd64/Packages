@@ -44,6 +44,29 @@ Description: window to add, test and delete fingerprints
  .
  It works through fprintd and never sees fingerprint pictures.
 
+Package: fp0081-ui
+Architecture: amd64
+Version: 1.4.0
+Priority: optional
+Section: gnome
+Maintainer: Hegazymohammed <78029940+Hegazymohammed@users.noreply.github.com>
+Installed-Size: 628
+Depends: libadwaita-1-0 (>= 1.5~beta), libc6 (>= 2.34), libgcc-s1 (>= 4.2), libglib2.0-0t64 (>= 2.54.0), libgraphene-1.0-0 (>= 1.5.4), libgtk-4-1 (>= 4.13.8), fprintd
+Suggests: fp0081d
+Filename: pool/fp0081-ui_1.4.0_amd64.deb
+Size: 225420
+MD5sum: 57389041b1ea0d5752abeb88b1e871b9
+SHA1: ba8c18570f10b132ef794022197ed70a1afd5a4a
+SHA256: 273d61c879d1e9d5ba4ce7221ef50492aa25b3b7e0ad9a91675a9d18cf2230c3
+SHA512: dd1afcba7d6b0a789acbc398c6c2cbc584b6282d33869f71cd359fe5bc7bc67a2a290abf495bae19275d52603475d69d6ea093e26d414f3d6aaaf8246fba354e
+Homepage: https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081
+Description: window to add, test and delete fingerprints
+ Shows both hands: click a finger to add it for fingerprint login. Added
+ fingers can be tested and deleted. A message appears when a program asks for
+ a finger, and shows whether it was recognised.
+ .
+ It works through fprintd and never sees fingerprint pictures.
+
 Package: fp0081d
 Architecture: amd64
 Version: 1.1.0
@@ -85,6 +108,32 @@ MD5sum: c18ab60e9f59e580aaa78b70e0acba11
 SHA1: e3650a96eb170db77ce8b08a45952fb70a56373e
 SHA256: b5e7aabda299dd6be83d11ad463176edbd58344eebda9550ea21c9e1d969c879
 SHA512: 903e4af77b1076e9cb74e3818993b30215bf4fef2edb6546f0cd8b1320c9d0ff9073a9dd99499706ae85012fba97c8c1db38d3066847cd38a228c5359be5b72b
+Homepage: https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081
+Description: fingerprint service for the Synaptics 06cb:0081 sensor
+ Makes the fingerprint sensor 06cb:0081 work with fprintd, so that sudo, the
+ lock screen and the login screen can use it. It is found in laptops such as
+ the Lenovo IdeaPad 520-15IKB.
+ .
+ After installing, run "sudo fp0081-setup" once. It asks before it pairs the
+ sensor, because pairing erases the fingerprint setup of Windows.
+ .
+ So far it is tested on one laptop only.
+
+Package: fp0081d
+Architecture: amd64
+Version: 1.4.0
+Priority: optional
+Section: admin
+Maintainer: Hegazymohammed <78029940+Hegazymohammed@users.noreply.github.com>
+Installed-Size: 3968
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libopencv-calib3d410 (>= 4.10.0+dfsg), libopencv-core410 (>= 4.10.0+dfsg), libopencv-features2d410 (>= 4.10.0+dfsg), libstdc++6 (>= 5), fprintd, python3, python3-usb, python3-cryptography
+Suggests: fp0081-ui, libpam-fprintd
+Filename: pool/fp0081d_1.4.0_amd64.deb
+Size: 1105076
+MD5sum: f9e9605a8201a7a5393c4aeb9cb0c3d0
+SHA1: 0276af8ac99aab01bc3f9801347696f57ed068ae
+SHA256: bdbff9a6fa4f97cc91e8e01fdbe29a49f9a7b172e0a0007b1506fe130ac1fac4
+SHA512: 99bbbb516faeb3510554f65a28c6735e7ec0736dcf10a654919ab77b5a7aaa1425c8f8b17fe32f2f589b221c6d2a53169350e89237ba15bb8f9c1938962cbeb2
 Homepage: https://github.com/Hegazymohammed/ideapad520-fingerprint-linux-06cb-0081
 Description: fingerprint service for the Synaptics 06cb:0081 sensor
  Makes the fingerprint sensor 06cb:0081 work with fprintd, so that sudo, the
