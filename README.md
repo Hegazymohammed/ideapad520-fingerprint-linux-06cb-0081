@@ -18,7 +18,7 @@ lsusb -d 06cb:0081
 
 ## Install
 
-### Recommended, for Debian 13: the ready packages (version 1.4.0)
+### Recommended, for Debian 13: the ready packages (version 1.5.0)
 
 For 64-bit Intel and AMD computers. No Rust and no building needed:
 

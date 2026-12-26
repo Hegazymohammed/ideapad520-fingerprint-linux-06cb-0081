@@ -15,7 +15,10 @@ UMask=0077
 CapabilityBoundingSet=
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/fp0081
+# Makes both folders if they are missing. The second one belongs to fprintd: read only.
+StateDirectory=fp0081 fprint
+StateDirectoryMode=0700
+ReadOnlyPaths=/var/lib/fprint
 ProtectHome=true
 PrivateTmp=true
 DevicePolicy=closed

@@ -68,14 +68,38 @@ impl UsbSensor {
 fn find() -> Result<Device<Context>> {
     // The library also has a ready-made context, but that one crashes the program if USB is not
     // available. This way we get an error and can try again.
-    Context::new()?
-        .devices()?
-        .iter()
-        .find(|d| {
-            d.device_descriptor()
-                .is_ok_and(|x| x.vendor_id() == VENDOR && x.product_id() == PRODUCT)
-        })
-        .ok_or(Error::DeviceLost)
+    let sensors = Context::new()?.devices()?;
+    let sensors = sensors.iter().filter(|d| {
+        d.device_descriptor()
+            .is_ok_and(|x| x.vendor_id() == VENDOR && x.product_id() == PRODUCT)
+    });
+    built_in(sensors.map(|d| (kind_of_port(&d), d))).ok_or(Error::DeviceLost)
+}
+
+/// What Linux knows about the USB port: `fixed` (inside the laptop), `removable` or `unknown`.
+/// Behind a hub that was plugged in from outside, everything counts as `removable`.
+fn kind_of_port(device: &Device<Context>) -> String {
+    let ports = device.port_numbers().unwrap_or_default();
+    let ports: Vec<_> = ports.iter().map(u8::to_string).collect();
+    let mut kind = String::new();
+    for length in 1..=ports.len() {
+        let name = format!("{}-{}", device.bus_number(), ports[..length].join("."));
+        let file = format!("/sys/bus/usb/devices/{name}/removable");
+        kind = std::fs::read_to_string(file).unwrap_or_default();
+        if kind.trim() == "removable" {
+            break;
+        }
+    }
+    kind
+}
+
+/// Picks the sensor inside the laptop. One that was plugged in from outside is never used: it could
+/// be a fake. If Linux does not know the kind of port, take that sensor only if there is no better.
+fn built_in<T>(sensors: impl Iterator<Item = (String, T)>) -> Option<T> {
+    sensors
+        .filter(|(port, _)| port.trim() != "removable")
+        .min_by_key(|(port, _)| port.trim() != "fixed")
+        .map(|(_, sensor)| sensor)
 }
 
 fn address(device: &Device<Context>) -> (u8, u8) {
@@ -92,5 +116,35 @@ impl Transport for UsbSensor {
         let n = self.handle.read_bulk(EP_IN, &mut reply, TIMEOUT)?;
         reply.truncate(n);
         Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(ports: &[&str]) -> Option<usize> {
+        built_in(ports.iter().enumerate().map(|(n, p)| (format!("{p}\n"), n)))
+    }
+
+    #[test]
+    fn only_a_built_in_sensor_is_used() {
+        assert_eq!(pick(&["removable", "unknown", "fixed"]), Some(2));
+        assert_eq!(pick(&["fixed", "removable"]), Some(0));
+        assert_eq!(pick(&["removable", "unknown"]), Some(1));
+        assert_eq!(pick(&[""]), Some(0));
+        assert_eq!(pick(&["removable"]), None);
+        assert_eq!(pick(&[]), None);
+    }
+
+    /// Only looks at the list of USB devices; sends nothing.
+    #[test]
+    #[ignore = "needs the laptop with the sensor"]
+    fn the_real_sensor_is_built_in() {
+        assert_eq!(kind_of_port(&find().unwrap()).trim(), "fixed");
+        // Prints the others too, to compare with the ports you can see.
+        for d in Context::new().unwrap().devices().unwrap().iter() {
+            println!("CHECK {:?} {}", d.port_numbers(), kind_of_port(&d).trim());
+        }
     }
 }

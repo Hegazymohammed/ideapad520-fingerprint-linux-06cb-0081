@@ -8,6 +8,13 @@ fn main() {
         .std("c++17")
         .include("/usr/include/opencv4")
         .warnings_into_errors(true)
+        // End the program if a mistake in the C++ code writes past the end of a buffer.
+        .flag("-fstack-protector-strong")
+        .flag("-fstack-clash-protection")
+        .flag_if_supported("-fcf-protection")
+        .flag("-U_FORTIFY_SOURCE")
+        .flag("-D_FORTIFY_SOURCE=3")
+        .define("_GLIBCXX_ASSERTIONS", None)
         .file("cpp/matcher.cpp")
         .compile("fp0081_matcher");
     for library in ["opencv_core", "opencv_features2d", "opencv_calib3d"] {

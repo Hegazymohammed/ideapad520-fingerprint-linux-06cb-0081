@@ -1,5 +1,12 @@
 # Changes
 
+## 1.5.0
+
+- **The service starts on a fresh system** too. Before, it failed if `/var/lib/fp0081` or fprintd's folder was missing.
+- **Only the sensor inside the laptop is used.** One that is plugged in from outside, directly or through a hub, is
+  ignored: it could be a fake.
+- **The C++ code is built with extra protection** that ends the program if a mistake writes past the end of a buffer.
+
 ## 1.4.0
 
 - **Newer encryption libraries.** The old one (`p256` 0.13) used a part with a known weakness. A recorded
