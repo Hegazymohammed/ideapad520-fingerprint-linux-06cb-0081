@@ -226,6 +226,7 @@ mod tests {
             )
             .unwrap();
         }
-        println!("CHECK {images} {:x}", hash.finalize());
+        let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        println!("CHECK {images} {hash}");
     }
 }

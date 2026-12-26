@@ -101,6 +101,9 @@ of one person could be compared with certainty.
 - A second touch within 0.6 s of lifting the finger is taken for the same touch and ignored.
 - Deleted fingerprints are looked for every 30 s, because fprintd sends no signal for it. This is a small
   exception to P2 ("no polling while idle").
+- The sensor does not number its answers, so an old encrypted answer is accepted again within the same
+  connection. This is how the sensor works and cannot be fixed on the computer. Someone needs access to the
+  USB wires for it. From 1.4.0 the connection is closed 5 s after the last request, and a new one has new keys.
 
 **Errors** have types: device lost, wrong pairing, protocol error, sensor status, timeout. Lost devices
 are reopened with growing delays. A wrong pairing stops the service with a clear message instead of

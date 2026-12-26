@@ -1,5 +1,15 @@
 # Changes
 
+## 1.4.0
+
+- **Newer encryption libraries.** The old one (`p256` 0.13) used a part with a known weakness. A recorded
+  session shows that the service still sends exactly the same bytes as the Python version.
+- **The connection to the sensor closes after 5 seconds** without a request, before it was 30. Old answers of the
+  sensor could be played back while it is open.
+- **`uninstall.sh` and `settings.sh undo`** take out only what `settings.sh` added to the login settings. Before,
+  an old copy of the whole file was put back, which could undo a system update.
+- `uninstall.sh` stops if the Debian package is installed, and tells you how to remove it.
+
 ## 1.3.0
 
 - **No more stored pictures:** the Rust service saves only the points that it compares. Pictures from older

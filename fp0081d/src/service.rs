@@ -15,8 +15,9 @@ use crate::templates::{Hits, Templates};
 const REFRESH: Duration = Duration::from_secs(30);
 /// The same, right after a request: a finished enrollment should be saved soon.
 const REFRESH_SOON: Duration = Duration::from_secs(1);
-/// The sensor is put back to idle after this time without a request.
-const IDLE: Duration = Duration::from_secs(30);
+/// The encrypted connection is closed after this time without a request. Short, because the sensor
+/// does not number its answers: old ones could be played back while the connection is open.
+const IDLE: Duration = Duration::from_secs(5);
 /// If no picture comes for this long, the finger was lifted.
 const LIFTED: Duration = Duration::from_millis(600);
 /// How long to wait for the finger to be lifted after the request has ended.
@@ -52,8 +53,8 @@ impl<D: Device, O: Fn() -> Result<D>> Service<O> {
         let mut pause = Duration::from_secs(1);
         loop {
             let limit = match last_used.elapsed() < REFRESH {
-                true if sensor.is_some() => REFRESH_SOON,
-                _ => REFRESH,
+                true => REFRESH_SOON,
+                false => REFRESH,
             };
             let event = if needs_restart {
                 // Do this now, not when somebody is waiting to log in.

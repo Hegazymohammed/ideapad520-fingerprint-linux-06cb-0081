@@ -4,13 +4,22 @@
 # Enrolled fingerprints in fprintd (/var/lib/fprint) are left alone; delete them with `fprintd-delete $USER`.
 set -u
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
+if dpkg-query -W -f '${Status}' fp0081d 2>/dev/null | grep -q "ok installed"; then
+    echo "The Debian package fp0081d is installed. Remove it first, then run this again if you also used install.sh:"
+    echo "  sudo apt purge fp0081d fp0081-ui"
+    echo "Nothing was changed."
+    exit 1
+fi
 
 echo "== fingerprint login off (password only)"
 pam-auth-update --disable fprintd-0081 2>/dev/null || true
 pam-auth-update --disable fprintd 2>/dev/null || true
 rm -f /usr/share/pam-configs/fprintd-0081
 F=/etc/pam.d/gdm-fingerprint
-[ -f "$F.bak-fp0081" ] && mv "$F.bak-fp0081" "$F"
+# Take out only what settings.sh added. The old copy is not put back, because the system may have
+# updated the file since then.
+[ -f "$F" ] && sed -i -E 's/^(auth[[:space:]]+required[[:space:]]+pam_fprintd\.so) max-tries=[0-9]+$/\1/' "$F"
+rm -f "$F.bak-fp0081"
 
 echo "== services"
 systemctl disable --now fp0081-bridge.service 2>/dev/null || true

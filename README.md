@@ -18,7 +18,7 @@ lsusb -d 06cb:0081
 
 ## Install
 
-### Recommended, for Debian 13: the ready packages (version 1.3.0)
+### Recommended, for Debian 13: the ready packages (version 1.4.0)
 
 For 64-bit Intel and AMD computers. No Rust and no building needed:
 
@@ -88,7 +88,8 @@ your finger.
 ![Messages: touch the sensor, recognised, not recognised](docs/images/messages.png)
 
 Before running `settings.sh`, keep a root shell open (`sudo -i`) until you have checked that
-`sudo -k && sudo true` works. To remove everything: `sudo sh uninstall.sh`.
+`sudo -k && sudo true` works. To undo only the login settings: `sudo sh settings.sh undo`.
+To remove everything: `sudo sh uninstall.sh`.
 
 `install.sh` **factory-resets the sensor** and pairs it with a key derived from this laptop's
 DMI serial. That erases any Windows pairing on the sensor; if you dual-boot, Windows will need to

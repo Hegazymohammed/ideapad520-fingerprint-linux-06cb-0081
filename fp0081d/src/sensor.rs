@@ -3,6 +3,9 @@
 use std::thread::sleep;
 use std::time::Duration;
 
+use getrandom::SysRng;
+use p256::elliptic_curve::rand_core::UnwrapErr;
+
 use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::pairing::{HostIdentity, Pairing};
@@ -58,7 +61,7 @@ impl Connection {
     pub fn open(host: &HostIdentity) -> Result<Self> {
         let mut usb = UsbSensor::open()?;
         let pairing = Pairing::parse(&prepare(&mut usb)?, host)?;
-        let session = Session::open(&mut usb, &pairing, OsRng)?;
+        let session = Session::open(&mut usb, &pairing, UnwrapErr(SysRng))?;
         Ok(Connection { usb, session })
     }
 }

@@ -13,11 +13,12 @@
 
 use std::fmt;
 
+use getrandom::SysRng;
 use p256::ecdh::diffie_hellman;
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::{Signature, SigningKey};
-use p256::elliptic_curve::rand_core::CryptoRngCore;
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::rand_core::{CryptoRng, UnwrapErr};
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::SecretKey;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -28,7 +29,8 @@ use crate::error::{Error, Result};
 use crate::pairing::Pairing;
 use crate::usb::Transport;
 
-pub use p256::elliptic_curve::rand_core::OsRng;
+/// Random numbers from the kernel. If it cannot give any, the program ends.
+pub type OsRng = UnwrapErr<SysRng>;
 
 const CHANGE_CIPHER: u8 = 0x14;
 const HANDSHAKE: u8 = 0x16;
@@ -62,7 +64,7 @@ struct Direction {
 
 impl Direction {
     /// Encrypts one record: [iv] encrypted([data] [MAC] [padding]).
-    fn seal(&self, kind: u8, data: &[u8], rng: &mut impl CryptoRngCore) -> Vec<u8> {
+    fn seal(&self, kind: u8, data: &[u8], rng: &mut impl CryptoRng) -> Vec<u8> {
         let mut plain = data.to_vec();
         plain.extend(mac(&*self.mac_key, &[&mac_header(kind, data), data]));
         // 1 to 16 bytes of padding, each holding the count minus one.
@@ -135,6 +137,17 @@ fn message(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
     [&[kind, a, b, c], &body[..]].concat()
 }
 
+/// A new random key for one session. Almost every 32 bytes are a valid one; if not, take the next.
+fn new_key(rng: &mut impl CryptoRng) -> SecretKey {
+    let mut bytes = Zeroizing::new([0; 32]);
+    loop {
+        rng.fill_bytes(&mut *bytes);
+        if let Ok(key) = SecretKey::from_slice(&*bytes) {
+            return key;
+        }
+    }
+}
+
 /// An open encrypted connection. `R` makes the random numbers: `OsRng`, except in tests.
 pub struct Session<R> {
     ours: Direction,
@@ -148,7 +161,7 @@ impl<R> fmt::Debug for Session<R> {
     }
 }
 
-impl<R: CryptoRngCore> Session<R> {
+impl<R: CryptoRng> Session<R> {
     /// Does the handshake.
     pub fn open(sensor: &mut impl Transport, pairing: &Pairing, mut rng: R) -> Result<Self> {
         // The running hash of all handshake messages. Both sides prove at the end that they saw
@@ -171,7 +184,7 @@ impl<R: CryptoRngCore> Session<R> {
 
         // 3. Make a one-time key. Together with the sensor's key it gives a secret that only the
         // two of us know, and from that come the four session keys.
-        let one_time = SecretKey::random(&mut rng);
+        let one_time = new_key(&mut rng);
         let shared = diffie_hellman(one_time.to_nonzero_scalar(), pairing.sensor_key.as_affine());
         let randoms = [client_random, server_random].concat();
         let master: Zeroizing<[u8; 48]> =
@@ -194,7 +207,7 @@ impl<R: CryptoRngCore> Session<R> {
         // 4. Prove who we are: certificate, one-time key, signature over everything so far.
         let mut proof = certificate_message(&pairing.certificate);
         // Always 65 bytes: 04, x, y. (Python drops zeros at the start of x or y.)
-        let point = one_time.public_key().to_encoded_point(false);
+        let point = one_time.public_key().to_sec1_point(false);
         proof.extend(message(0x10, &[point.as_bytes()]));
         seen.update(&proof);
         let signature: Signature = SigningKey::from(&pairing.private_key)
@@ -290,7 +303,9 @@ fn certificate_message(certificate: &[u8]) -> Vec<u8> {
 mod tests {
     use std::collections::VecDeque;
 
-    use p256::elliptic_curve::rand_core::{CryptoRng, Error as RngError, RngCore};
+    use std::convert::Infallible;
+
+    use p256::elliptic_curve::rand_core::{TryCryptoRng, TryRng};
 
     use super::*;
     use crate::pairing::tests::{bytes, vectors};
@@ -298,22 +313,20 @@ mod tests {
     /// Hands out the same "random" bytes that Python used.
     struct Fixed(VecDeque<u8>);
 
-    impl RngCore for Fixed {
-        fn next_u32(&mut self) -> u32 {
+    impl TryRng for Fixed {
+        type Error = Infallible;
+        fn try_next_u32(&mut self) -> std::result::Result<u32, Infallible> {
             unimplemented!()
         }
-        fn next_u64(&mut self) -> u64 {
+        fn try_next_u64(&mut self) -> std::result::Result<u64, Infallible> {
             unimplemented!()
         }
-        fn fill_bytes(&mut self, out: &mut [u8]) {
+        fn try_fill_bytes(&mut self, out: &mut [u8]) -> std::result::Result<(), Infallible> {
             out.fill_with(|| self.0.pop_front().expect("more random bytes than Python"));
-        }
-        fn try_fill_bytes(&mut self, out: &mut [u8]) -> std::result::Result<(), RngError> {
-            self.fill_bytes(out);
             Ok(())
         }
     }
-    impl CryptoRng for Fixed {}
+    impl TryCryptoRng for Fixed {}
 
     /// Plays back the recorded answers, and checks that we send what Python sent.
     struct Playback(VecDeque<(Vec<u8>, Vec<u8>)>);

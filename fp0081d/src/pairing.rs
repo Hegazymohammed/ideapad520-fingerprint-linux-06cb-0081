@@ -9,7 +9,7 @@ use std::fs;
 
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
-use p256::{EncodedPoint, FieldBytes, PublicKey, SecretKey};
+use p256::{FieldBytes, PublicKey, Sec1Point, SecretKey};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -174,11 +174,12 @@ fn check_sensor_key(body: &[u8], signer: &[u8]) -> Result<PublicKey> {
         .map_err(|_| Error::Protocol("the sensor's key is not signed by Synaptics"))?;
 
     let number = |at: usize| {
-        let mut n = FieldBytes::clone_from_slice(&key[at..at + 32]);
+        let mut n = FieldBytes::default();
+        n.copy_from_slice(&key[at..at + 32]);
         n.reverse(); // stored little-endian
         n
     };
-    let point = EncodedPoint::from_affine_coordinates(&number(0x08), &number(0x4c), false);
+    let point = Sec1Point::from_affine_coordinates(&number(0x08), &number(0x4c), false);
     PublicKey::from_sec1_bytes(point.as_bytes()).map_err(|_| DAMAGED)
 }
 

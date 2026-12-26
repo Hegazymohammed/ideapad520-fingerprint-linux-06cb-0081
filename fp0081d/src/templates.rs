@@ -17,7 +17,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use p256::elliptic_curve::rand_core::{OsRng, RngCore};
+use getrandom::SysRng;
+use p256::elliptic_curve::rand_core::{Rng, UnwrapErr};
 
 use crate::error::{Error, Result};
 use crate::image::{Image, HEIGHT, WIDTH};
@@ -223,7 +224,7 @@ fn failed(what: &'static str) -> impl Fn(std::io::Error) -> Error {
 }
 
 fn new_id() -> String {
-    format!("{PREFIX}{:016x}", OsRng.next_u64())
+    format!("{PREFIX}{:016x}", UnwrapErr(SysRng).next_u64())
 }
 
 /// Writes a new file that only root can read.
@@ -310,7 +311,10 @@ pub(crate) mod tests {
 
     impl Folders {
         pub fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("fp0081d-test-{:016x}", OsRng.next_u64()));
+            let path = std::env::temp_dir().join(format!(
+                "fp0081d-test-{:016x}",
+                UnwrapErr(SysRng).next_u64()
+            ));
             fs::create_dir_all(path.join("fprint/user/virtual_device/0")).unwrap();
             Folders(path)
         }

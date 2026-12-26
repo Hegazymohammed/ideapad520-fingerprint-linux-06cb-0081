@@ -1,8 +1,8 @@
 //! Small helpers around the encryption libraries, used by `pairing` and `secure`.
 
 use aes::cipher::block_padding::NoPadding;
-use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
-use hmac::{Hmac, Mac};
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
@@ -13,7 +13,7 @@ pub const MAC: usize = 32;
 pub type Key = Zeroizing<[u8; 32]>;
 
 fn hmac(key: &[u8], parts: &[&[u8]]) -> Hmac<Sha256> {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key size");
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key size");
     parts.iter().for_each(|p| mac.update(p));
     mac
 }
@@ -43,7 +43,7 @@ pub fn prf<const N: usize>(secret: &[u8], label: &[u8], seed: &[u8]) -> Zeroizin
 pub fn encrypt(key: &Key, iv: &[u8; BLOCK], data: &mut [u8]) {
     let length = data.len();
     cbc::Encryptor::<aes::Aes256>::new((&**key).into(), iv.into())
-        .encrypt_padded_mut::<NoPadding>(data, length)
+        .encrypt_padded::<NoPadding>(data, length)
         .expect("data is padded to whole blocks");
 }
 
@@ -55,7 +55,7 @@ pub fn decrypt(key: &Key, iv_and_data: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     }
     let mut out = Zeroizing::new(data.to_vec());
     cbc::Decryptor::<aes::Aes256>::new((&**key).into(), iv.into())
-        .decrypt_padded_mut::<NoPadding>(&mut out)
+        .decrypt_padded::<NoPadding>(&mut out)
         .ok()?;
     Some(out)
 }

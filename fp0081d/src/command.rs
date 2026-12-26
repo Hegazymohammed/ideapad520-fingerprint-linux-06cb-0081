@@ -107,7 +107,10 @@ mod tests {
             ),
         ];
         for c in Command::ALL {
-            let hash = format!("{:x}", Sha256::digest(c.bytes()));
+            let hash: String = Sha256::digest(c.bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
             match known.iter().find(|(k, _)| *k == c) {
                 Some((_, expected)) => assert_eq!(hash, *expected, "{c:?}"),
                 None => assert!(c.bytes()[0] != 0x06 && c.bytes().len() <= 13, "{c:?}"),
