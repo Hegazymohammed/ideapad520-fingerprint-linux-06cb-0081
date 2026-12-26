@@ -1,0 +1,11 @@
+Acquire-By-Hash: yes
+Architectures: amd64
+Codename: trixie
+Components: main
+Date: Sat, 26 Dec 2026 18:38:16 +0000
+Label: fp0081
+Origin: fp0081
+Suite: trixie
+SHA256:
+ d4a31f3584edee0edbfbcffe4a84f7a79ac1f14306683d9b8b4327875eec011f             2462 main/binary-amd64/Packages
+ 4a5d514915bd7f26e401b1adafe76f99680d0c0f6b94f8d1df9d09a677e08359             1233 main/binary-amd64/Packages.gz

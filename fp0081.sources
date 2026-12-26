@@ -1,0 +1,6 @@
+Types: deb
+URIs: https://hegazymohammed.github.io/ideapad520-fingerprint-linux-06cb-0081
+Suites: trixie
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/fp0081.gpg
